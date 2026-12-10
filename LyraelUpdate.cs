@@ -1,0 +1,233 @@
+using System;
+using System.Collections;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Lyrael Desktop")]
+[assembly: AssemblyProduct("Lyrael Desktop")]
+
+internal static class LyraelUpdate
+{
+    internal const string Repo = "kaindanin/lyrael-desktop";
+    internal const string Asset = "LyraelDesktop.exe";
+    const string Api = "https://api.github.com/repos/" + Repo + "/releases/latest";
+    const int MaxDownload = 16 * 1024 * 1024;
+    const int MaxMetadata = 128 * 1024;
+    static readonly Version Installed = typeof(LyraelUpdate).Assembly.GetName().Version;
+    static readonly Regex TagPattern = new Regex(@"^v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$", RegexOptions.CultureInvariant);
+    static readonly Regex HashPattern = new Regex(@"^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
+    static readonly Regex StagePattern = new Regex(@"^lyrael-update-[a-f0-9]{32}$", RegexOptions.CultureInvariant);
+
+    sealed class Release {
+        public Version Version;
+        public string Hash;
+        public Uri Download;
+        public int Length;
+    }
+    sealed class Metadata {
+        public string tag_name { get; set; }
+        public bool? draft { get; set; }
+        public bool? prerelease { get; set; }
+        public AssetInfo[] assets { get; set; }
+    }
+    sealed class AssetInfo {
+        public string name { get; set; }
+        public string state { get; set; }
+        public string digest { get; set; }
+        public string browser_download_url { get; set; }
+        public int size { get; set; }
+    }
+
+    static Release Decode(string json, Version installed)
+    {
+        if(json.Length>MaxMetadata) throw new InvalidDataException();
+        var meta=new JavaScriptSerializer {MaxJsonLength=MaxMetadata,RecursionLimit=16}.Deserialize<Metadata>(json);
+        if(meta==null || meta.draft!=false || meta.prerelease!=false || !TagPattern.IsMatch(meta.tag_name??""))
+            throw new InvalidDataException("La versi�n no es estable o no es v�lida.");
+        var version=Version.Parse(meta.tag_name.Substring(1));
+        if(version <= new Version(installed.Major,installed.Minor,installed.Build)) return null;
+        AssetInfo asset=null;
+        foreach(var candidate in meta.assets??new AssetInfo[0]){
+            if(candidate==null || candidate.name!=Asset)continue;
+            if(asset!=null)throw new InvalidDataException("Hay m�s de un instalable.");
+            asset=candidate;
+        }
+        var expected="https://github.com/" + Repo + "/releases/download/" + meta.tag_name + "/" + Asset;
+        if(asset==null || asset.state!="uploaded" || asset.browser_download_url!=expected ||
+           asset.size<1024 || asset.size>MaxDownload || asset.digest==null ||
+           !asset.digest.StartsWith("sha256:",StringComparison.Ordinal) || !HashPattern.IsMatch(asset.digest.Substring(7)))
+            throw new InvalidDataException("GitHub no ofrece un instalable verificable para esta versi�n.");
+        return new Release {Version=version,Hash=asset.digest.Substring(7),Download=new Uri(expected),Length=asset.size};
+    }
+
+    static bool IsAssetCdn(Uri uri)
+    {
+        return uri!=null && uri.Scheme=="https" && uri.IsDefaultPort && uri.UserInfo=="" &&
+            (uri.Host=="release-assets.githubusercontent.com" || uri.Host=="objects.githubusercontent.com");
+    }
+
+    static HttpClient NewClient()
+    {
+        var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}) {Timeout=TimeSpan.FromSeconds(25)};
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LyraelDesktop/"+Installed.ToString(3));
+        return client;
+    }
+
+    static async Task<HttpResponseMessage> Fetch(HttpClient client,Uri initial,bool asset)
+    {
+        Uri current=initial;
+        for(int i=0;i<3;i++){
+            var response=await client.GetAsync(current);
+            int status=(int)response.StatusCode;
+            if(status>=300 && status<400 && asset && IsAssetCdn(response.Headers.Location)){
+                current=response.Headers.Location;
+                response.Dispose();
+                continue;
+            }
+            if(response.IsSuccessStatusCode || (!asset && response.StatusCode==HttpStatusCode.NotFound))return response;
+            response.Dispose();
+            throw new IOException("GitHub devolvi� HTTP "+status+".");
+        }
+        throw new IOException("GitHub devolvi� una redirecci�n no prevista.");
+    }
+
+    static string Hash(string path)
+    {
+        using(var file=File.OpenRead(path))
+        using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant();
+    }
+
+    static Process Run(string path,string flags)
+    { return Process.Start(new ProcessStartInfo(path,flags){UseShellExecute=false,CreateNoWindow=true}); }
+
+    internal static async Task<bool> OfferAsync()
+    {
+        using(var client=NewClient()){
+            client.MaxResponseContentBufferSize=MaxMetadata;
+            Release update;
+            using(var meta=await Fetch(client,new Uri(Api),false)){
+                if(meta.StatusCode==HttpStatusCode.NotFound) {
+                    MessageBox.Show("No hay una versi�n estable publicada en GitHub.","Lyrael Desktop");
+                    return false;
+                }
+                update=Decode(await meta.Content.ReadAsStringAsync(),Installed);
+            }
+            if(update==null){MessageBox.Show("Ya tienes la �ltima versi�n estable ("+Installed.ToString(3)+").","Lyrael Desktop");return false;}
+            if(MessageBox.Show("Est� disponible Lyrael Desktop "+update.Version+".\n\n"+
+                "Se descargar� desde GitHub y se reiniciar� solo esta aplicaci�n. �Instalar ahora?",
+                "Actualizar Lyrael Desktop",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
+            var target=Application.ExecutablePath;
+            if(!String.Equals(Path.GetFileName(target),Asset,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Para actualizar, el ejecutable debe llamarse "+Asset+".");
+            string stage=Path.Combine(Path.GetDirectoryName(target),"lyrael-update-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stage);
+            string candidate=Path.Combine(stage,"candidate.exe");
+            try {
+                using(var loader=NewClient()){
+                    loader.MaxResponseContentBufferSize=MaxDownload;
+                    using(var file=await Fetch(loader,update.Download,true)){
+                        byte[] bytes=await file.Content.ReadAsByteArrayAsync();
+                        if(bytes.Length!=update.Length)throw new InvalidDataException("El tama�o no coincide con GitHub.");
+                        File.WriteAllBytes(candidate,bytes);
+                    }
+                }
+                if(Hash(candidate)!=update.Hash)throw new InvalidDataException("La huella SHA-256 no coincide con GitHub.");
+                var version=FileVersionInfo.GetVersionInfo(candidate);
+                if(version.FileMajorPart!=update.Version.Major || version.FileMinorPart!=update.Version.Minor ||
+                   version.FileBuildPart!=update.Version.Build)throw new InvalidDataException("La versi�n del ejecutable no coincide.");
+                using(var smoke=Run(candidate,"--self-test")){
+                    if(!await Task.Run(()=>smoke.WaitForExit(7000)) || smoke.ExitCode!=0)
+                        throw new InvalidDataException("El ejecutable descargado no pas� la comprobaci�n de inicio.");
+                }
+                string helper=Path.Combine(stage,"apply.exe");
+                File.Copy(target,helper);
+                File.WriteAllText(Path.Combine(stage,"verified.sha256"),update.Hash,Encoding.ASCII);
+                using(var child=Run(helper,"--apply-update "+Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture))) {
+                    if(child==null)throw new IOException("No se pudo iniciar el actualizador local.");
+                }
+                return true;
+            } catch {
+                foreach(string file in new[]{candidate,Path.Combine(stage,"apply.exe"),Path.Combine(stage,"verified.sha256")}){
+                    try{File.Delete(file);}catch{}
+                }
+                try{Directory.Delete(stage);}catch{}
+                throw;
+            }
+        }
+    }
+
+    internal static int Apply(string pid)
+    {
+        string helper=Application.ExecutablePath;
+        string stage=Path.GetDirectoryName(helper);
+        if(Path.GetFileName(helper)!="apply.exe" || !StagePattern.IsMatch(Path.GetFileName(stage)) ||
+            (File.GetAttributes(stage)&FileAttributes.ReparsePoint)!=0)return 2;
+        string target=Path.Combine(Path.GetDirectoryName(stage),Asset);
+        string previous=Path.Combine(stage,"previous.exe");
+        string candidate=Path.Combine(stage,"candidate.exe");
+        string hashFile=Path.Combine(stage,"verified.sha256");
+        bool swapped=false;
+        try{
+            int parentId;
+            if(!Int32.TryParse(pid,NumberStyles.None,CultureInfo.InvariantCulture,out parentId) || parentId<=0 ||
+               !File.Exists(target) || !File.Exists(candidate))return 2;
+            if((File.GetAttributes(candidate)&FileAttributes.ReparsePoint)!=0 ||
+               (File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0)return 2;
+            string expected=File.ReadAllText(hashFile);
+            if(!HashPattern.IsMatch(expected) || Hash(candidate)!=expected)return 2;
+            Process parent=null;
+            try{parent=Process.GetProcessById(parentId);}catch(ArgumentException){}
+            if(parent!=null){
+                using(parent){
+                    if(!parent.HasExited && !String.Equals(parent.MainModule.FileName,target,StringComparison.OrdinalIgnoreCase))return 2;
+                    if(!parent.WaitForExit(15000))return 2;
+                }
+            }
+            File.Replace(candidate,target,previous);
+            swapped=true;
+            using(var launched=Run(target,"--tray")){
+                if(launched==null || launched.WaitForExit(700))throw new IOException();
+            }
+            try { File.Delete(hashFile); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+            // Keep the previous executable in this update directory for manual recovery.
+            return 0;
+        }catch(Exception){
+            if(swapped){
+                try{File.Replace(previous,target,null);using(var restored=Run(target,"--tray")){}}
+                catch(Exception){}
+            } else {
+                try{using(var restarted=Run(target,"--tray")){}}catch(Exception){}
+            }
+            MessageBox.Show("No se pudo completar la actualizaci�n. Si Lyrael no vuelve a abrirse, vuelve a iniciarla desde el acceso habitual.","Lyrael Desktop");
+            return 1;
+        }
+    }
+
+    internal static bool SelfTest()
+    {
+        const string digest="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        string json="{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v1.2.3\",\"assets\":[{"+
+             "\"name\":\""+Asset+"\",\"state\":\"uploaded\",\"size\":4096,\"digest\":\""+digest+"\",\"browser_download_url\":\"https://github.com/"+Repo+
+             "/releases/download/v1.2.3/"+Asset+"\"}]}";
+        if(Decode(json,new Version(1,2,2))==null || Decode(json,new Version(1,2,3,7))!=null ||
+           !IsAssetCdn(new Uri("https://release-assets.githubusercontent.com/a")) ||
+           IsAssetCdn(new Uri("https://release-assets.githubusercontent.com.example.org/a")))return false;
+        foreach(string bad in new[]{json.Replace("v1.2.3","v1.2.3-beta"),json.Replace(digest,""),json.Replace(Repo,"other/app"),
+                                   json.Replace("\"draft\":false","\"draft\":true"),json.Replace("\"prerelease\":false","\"prerelease\":true")}) {
+            try{Decode(bad,new Version(1,2,2));return false;}catch(InvalidDataException){}
+        }
+        return true;
+    }
+}
+
