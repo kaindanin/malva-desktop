@@ -161,7 +161,12 @@ internal sealed class LyraelDesktop : ApplicationContext
                     if(updating || configuring || showingConsent){error="Ya hay una operación de escritorio en curso.";break;}
                     updating=true;
                     try{
-                        if(await LyraelUpdate.OfferAsync(SettingsOwner())){ExitThread();break;}
+                        if(await LyraelUpdate.OfferAsync(SettingsOwner())){
+                            // Apply waits for this process to exit before opening the new window.
+                            if(chat!=null)chat.SavePosition();
+                            ExitThread();
+                            break;
+                        }
                     }catch(System.Net.Http.HttpRequestException){
                         error="No se pudo conectar con GitHub. Comprueba tu conexión y vuelve a intentarlo.";
                     }catch(TaskCanceledException){

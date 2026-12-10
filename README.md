@@ -24,7 +24,7 @@ Para los mensajes nuevos, la app compatible muestra un aviso discreto con el ret
 
 ## Ventana y retrato
 
-La app recuerda por equipo dónde se cerró la ventana, su tamaño y si estaba maximizada. Si desconectas un monitor, la ventana vuelve a una pantalla disponible.
+La app recuerda por equipo dónde se cerró la ventana, su tamaño y si estaba maximizada. Cuando una actualización se instala desde una versión compatible, Malva vuelve a abrir la ventana en esa misma posición; el arranque con Windows sigue quedando en la bandeja. Si desconectas un monitor, la ventana vuelve a una pantalla disponible.
 
 El retrato se sincroniza desde el servidor solo con una sesión de Lyrael iniciada. Se aplica al acceso de Inicio, la ventana, la barra de tareas y la bandeja, no al icono del archivo descargado. Si no hay retrato, se usa el icono predeterminado. La consulta se repite cada 30 segundos sin subir el retrato. Solo se conserva en tu perfil de Windows la copia reducida necesaria para el icono de Inicio.
 

@@ -199,7 +199,9 @@ internal static class LyraelUpdate
             }
             File.Replace(candidate,target,previous);
             swapped=true;
-            using(var launched=Run(target,"--tray")){
+            // Only Windows autorun uses --tray. An update was requested in the
+            // interface; launch normally to reopen with the saved placement.
+            using(var launched=Run(target,"")){
                 if(launched==null || launched.WaitForExit(700))throw new IOException();
             }
             try { File.Delete(hashFile); } catch (IOException) {} catch (UnauthorizedAccessException) {}
@@ -207,10 +209,10 @@ internal static class LyraelUpdate
             return 0;
         }catch(Exception){
             if(swapped){
-                try{File.Replace(previous,target,null);using(var restored=Run(target,"--tray")){}}
+                try{File.Replace(previous,target,null);using(var restored=Run(target,"")){}}
                 catch(Exception){}
             } else {
-                try{using(var restarted=Run(target,"--tray")){}}catch(Exception){}
+                try{using(var restarted=Run(target,"")){}}catch(Exception){}
             }
             MessageBox.Show("No se pudo completar la actualización. Si Malva no vuelve a abrirse, vuelve a iniciarla desde el acceso habitual.","Malva");
             return 1;
