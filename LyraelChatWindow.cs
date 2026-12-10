@@ -213,10 +213,13 @@ internal sealed class LyraelChatWindow : Form
         if(permanent || !SameOrigin(ParseUri(e.Source)) || !SameOrigin(web.Source))return;
         if(desktop!=null){
             var request=DesktopRequest.Read(e.WebMessageAsJson);
-            if(request!=null && DesktopPage(ParseUri(e.Source),request.Action) && DesktopPage(web.Source,request.Action)){
+            if(request!=null && DesktopPage(ParseUri(e.Source),"theme")){
                 int document=bridgeDocument;
-                // WebView2 callbacks must unwind before showing any native modal dialog.
+                // Wait for any queued SPA SourceChanged event, and leave the WebView2 callback before modal dialogs.
                 await Task.Yield();
+                if(permanent || bridgeDocument!=document)return;
+                if(!DesktopPage(web.Source,request.Action) && DesktopPage(web.Source,"theme"))
+                    await Task.Delay(60); // The renderer can post just before SourceChanged after history.pushState.
                 if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
                 if(request.Action!="get" && request.Action!="theme" && !Visible)return;
                 try{
@@ -224,7 +227,7 @@ internal sealed class LyraelChatWindow : Form
                     if(response==null || permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
                     var result=new System.Collections.Generic.Dictionary<string,object>{
                         {"kind",response.kind},{"id",response.id},{"ok",response.ok}};
-                    if(response.state!=null)result["state"]=response.state;
+                    if(request.Action!="theme" && response.state!=null)result["state"]=response.state;
                     if(response.error!=null)result["error"]=response.error;
                     web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(result));
                 }catch{}

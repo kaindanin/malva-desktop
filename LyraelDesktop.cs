@@ -111,11 +111,11 @@ internal sealed class LyraelDesktop : ApplicationContext
                     }
                     break;
                 case "configure":
-                    if(configuring || updating){error="Termina primero la otra operación de escritorio.";break;}
+                    if(configuring || updating || showingConsent){error="Termina primero la otra operación de escritorio.";break;}
                     Configure();
                     break;
                 case "checkUpdate":
-                    if(updating || configuring){error="Ya hay una operación de escritorio en curso.";break;}
+                    if(updating || configuring || showingConsent){error="Ya hay una operación de escritorio en curso.";break;}
                     updating=true;
                     try{
                         if(await LyraelUpdate.OfferAsync()){ExitThread();break;}
@@ -143,7 +143,7 @@ internal sealed class LyraelDesktop : ApplicationContext
                     break;
             }
         }catch(Exception){error="No se pudo completar esa acción de escritorio.";}
-        return new DesktopResult{id=request.Id,ok=error==null,state=State(),error=error};
+        return new DesktopResult{id=request.Id,ok=error==null,state=request.Action=="theme"?null:State(),error=error};
     }
 
     bool Confirm(string message,string caption)

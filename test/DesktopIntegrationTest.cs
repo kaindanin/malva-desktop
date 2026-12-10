@@ -27,6 +27,10 @@ internal static class DesktopIntegrationTest
        chrome.webview.addEventListener('message',e=>{
          if(e.data.kind==='malva-desktop-result') fetch('/qa-bridge',{method:'POST',body:JSON.stringify(e.data)});
        });
+       history.pushState(null,'','/gui/account/?desktop=1');
+       send('account-theme','theme',palette(true,'#151719','#edefee','#26282a','#202325'));
+       send('reject-account-get','get');
+       setTimeout(()=>{
        history.pushState(null,'','/gui/settings/?desktop=1');
        send('get-1','get');
        send('theme-light','theme',palette(false,'#fbfcfd','#121417','#e2e3e4','#f4f6f7'));
@@ -43,6 +47,7 @@ internal static class DesktopIntegrationTest
        send('reject-theme','theme',palette(false,'url(file://test)','#121417','#e2e3e4','#f4f6f7'));
        send('reject-large','get',{extra:'x'.repeat(2048)});
        send('invalid id','get');
+       },250);
        setInterval(async()=>{if((await fetch('/qa-wrong-route')).status===200)location.href='/gui/unexpected';},250);
        </script><iframe src=""/child""></iframe>";
 
@@ -181,7 +186,7 @@ internal static class DesktopIntegrationTest
     static Task<DesktopResult> Capture(DesktopRequest r)
     {
         desktopCalls.Add(r.Id);
-        if(r.Palette!=null)desktopPalettes.Add(r.Palette.Encode());
+        if(r.Palette!=null && r.Id!="account-theme")desktopPalettes.Add(r.Palette.Encode());
         return Task.FromResult(new DesktopResult{id=r.Id,ok=true,state=new DesktopState{
             server="http://127.0.0.1/fixture",status="online",version="0.1.5",
             startup=r.Value,localActions=false,activity=new[]{"fixture activity"}}});
@@ -200,12 +205,15 @@ internal static class DesktopIntegrationTest
             await chat.Initialize();
             await Require(()=>seenGui>0 && lastIcon.R>100 && lastIcon.B<30,"real embedded WebView2 chat using authenticated portrait");
             CheckShortcut(chat.Icon,profile);
-            await Require(()=>desktopResults.Count>=7 && servedFrame>0,"real /gui/settings SPA bridge replies to valid requests");
-            var ids=new[]{"get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1"};
-            if(!ids.SequenceEqual(desktopCalls) || desktopResults.Any(x=>!x.Contains("malva-desktop-result")) ||
+            await Require(()=>desktopResults.Count>=8 && servedFrame>0,"real /gui/settings SPA bridge replies to valid requests");
+            var ids=new[]{"account-theme","get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1"};
+            if(!ids.OrderBy(x=>x).SequenceEqual(desktopCalls.OrderBy(x=>x)) || desktopResults.Any(x=>!x.Contains("malva-desktop-result")) ||
                !desktopResults.Any(x=>x.Contains("fixture activity") && x.Contains("0.1.5") && x.Contains("online")))
                 throw new Exception("Unexpected dispatch, denied request, or state payload");
             Console.WriteLine("Passed: executable, URL, frame, extra fields, oversized payload, invalid ID and invalid colors denied");
+            if(!desktopResults.Any(x=>x.Contains("account-theme") && !x.Contains("state")))
+                throw new Exception("Account theme reply exposed desktop state");
+            Console.WriteLine("Passed: Account route accepted theme without exposing local settings");
             int exits=0;
             using(var menu=new DesktopTrayMenu(()=>++exits)){
                 CheckTray(menu,desktopPalettes.ToArray());
@@ -239,7 +247,7 @@ internal static class DesktopIntegrationTest
             tryWrongRoute=true;
             await Require(()=>servedNewPage>0,"real WebView2 navigated to a non-chat path on same origin");
             await Task.Delay(350);
-            if(!ids.SequenceEqual(desktopCalls))throw new Exception("Desktop bridge accepted a same-origin non-chat document");
+            if(!ids.OrderBy(x=>x).SequenceEqual(desktopCalls.OrderBy(x=>x)))throw new Exception("Desktop bridge accepted a same-origin non-chat document");
             tryWrongRoute=false;
             chat.ClosePermanently();
         }
