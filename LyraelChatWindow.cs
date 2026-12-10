@@ -15,6 +15,7 @@ internal sealed class LyraelChatWindow : Form
     const int MaxPortrait=165000;
     readonly Action<Icon> setShortcutIcon;
     const string PortraitPath="/v1/lyrael/portrait";
+    const string MemoryVotesPath="/gui/lyrael-relationship";
     const string InstallerDocs="https://developer.microsoft.com/microsoft-edge/webview2/";
     static bool loaderSet;
     readonly Uri server;
@@ -36,7 +37,7 @@ internal sealed class LyraelChatWindow : Form
     Icon portrait;
     byte[] portraitBytes;
     string requestId;
-    bool initialized, wantChat, permanent, canSave, chatLoaded;
+    bool initialized, wantChat, wantMemoryVotes, permanent, canSave, chatLoaded;
     WindowPlacement placement;
 
     internal LyraelChatWindow(Uri origin,string profileRoot,Action<Icon> onIcon,Action<string> onLocal,
@@ -109,6 +110,36 @@ internal sealed class LyraelChatWindow : Form
         else if(initialized)BeginPortraitRefresh();
     }
 
+    internal void PresentMemoryVotes()
+    {
+        wantMemoryVotes=true;
+        Present();
+        if(!initialized || permanent || !wantMemoryVotes)return;
+        wantMemoryVotes=false;
+        if(SameOrigin(web.Source) && web.Source.AbsolutePath.TrimEnd('/')==MemoryVotesPath)return;
+        web.CoreWebView2.Navigate(MemoryVotesUri().AbsoluteUri);
+    }
+
+    Uri MemoryVotesUri(){return new Uri(server,MemoryVotesPath+"?desktop=1");}
+
+    internal bool IsForegroundChat()
+    {
+        if(!initialized || permanent || !Visible || WindowState==FormWindowState.Minimized ||
+           !SameOrigin(web.Source) || web.Source.AbsolutePath.TrimEnd('/')!="/gui")return false;
+        IntPtr active=GetForegroundWindow();
+        return active==Handle || (active!=IntPtr.Zero && GetAncestor(active,2)==Handle);
+    }
+
+    internal void PollChatNotices()
+    {
+        if(!initialized || permanent || !chatLoaded || !DesktopPage(web.Source,ChatNotice.Action))return;
+        try{web.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"malva-desktop-chat-poll\"}");}
+        catch(InvalidOperationException){}
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr handle,uint flags);
+
     internal async Task Initialize()
     {
         try {
@@ -164,7 +195,9 @@ internal sealed class LyraelChatWindow : Form
         if(!initialized || permanent || chatLoaded)return;
         chatLoaded=true;
         ShowRecovery("Cargando Malva.",false);
-        web.CoreWebView2.Navigate(server.AbsoluteUri+"?desktop=1");
+        var target=wantMemoryVotes?MemoryVotesUri().AbsoluteUri:server.AbsoluteUri+"?desktop=1";
+        wantMemoryVotes=false;
+        web.CoreWebView2.Navigate(target);
     }
 
     static Uri ParseUri(string raw)
@@ -224,7 +257,7 @@ internal sealed class LyraelChatWindow : Form
         string path=source.AbsolutePath;
         if(path.EndsWith("/",StringComparison.Ordinal))path=path.Substring(0,path.Length-1);
         if(path=="/gui" || path=="/gui/settings")return true;
-        if(action!="theme")return false;
+        if(action!="theme" && action!=MemoryVoteNotice.Action && action!=ChatNotice.Action)return false;
         switch(path){
             case "/gui/dashboard":case "/gui/get-started":case "/gui/data-sources":case "/gui/agents":
             case "/gui/logs":case "/gui/our-space":case "/gui/lyrael-relationship":case "/gui/account":return true;
@@ -246,7 +279,8 @@ internal sealed class LyraelChatWindow : Form
                 if(!DesktopPage(web.Source,request.Action) && DesktopPage(web.Source,"theme"))
                     await Task.Delay(60); // The renderer can post just before SourceChanged after history.pushState.
                 if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
-                if(request.Action!="get" && request.Action!="getUpdateStatus" && request.Action!="theme" && !Visible)return;
+                if(request.Action!="get" && request.Action!="getUpdateStatus" && request.Action!="theme" &&
+                   request.Action!=MemoryVoteNotice.Action && request.Action!=ChatNotice.Action && !Visible)return;
                 if(legacyPalette && (request.Id!=legacyThemeToken || modernTheme))return;
                 if(request.Action=="theme" && !legacyPalette)modernTheme=true;
                 try{
@@ -255,7 +289,8 @@ internal sealed class LyraelChatWindow : Form
                     var result=new System.Collections.Generic.Dictionary<string,object>{
                         {"kind",response.kind},{"id",response.id},{"ok",response.ok}};
                     if(request.Action=="getUpdateStatus" && response.version!=null)result["version"]=response.version;
-                    if(request.Action!="theme" && request.Action!="getUpdateStatus" && response.state!=null)result["state"]=response.state;
+                    if(request.Action!="theme" && request.Action!="getUpdateStatus" && request.Action!=MemoryVoteNotice.Action &&
+                       request.Action!=ChatNotice.Action && response.state!=null)result["state"]=response.state;
                     if(response.error!=null)result["error"]=response.error;
                     if(!legacyPalette)web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(result));
                     if(request.Action=="get" && response.ok && response.state!=null)compatibilityBar.Hide();

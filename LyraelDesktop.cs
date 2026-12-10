@@ -22,6 +22,12 @@ internal sealed class LyraelDesktop : ApplicationContext
     LyraelChatWindow chat;
     DesktopSettingsDialog desktopSettings;
     static readonly string profileRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LyraelDesktop");
+    const string LastMemoryVoteRevision="LastMemoryVoteRevision";
+    readonly Stopwatch notificationClock=Stopwatch.StartNew();
+    readonly MemoryVoteNotice memoryVotes=new MemoryVoteNotice();
+    readonly MemoryVoteNotice chatNotices=new MemoryVoteNotice(TimeSpan.FromSeconds(8));
+    ChatNoticePopup chatPopup;
+    TimeSpan? voteBalloon;
     readonly Queue<string> activity = new Queue<string>();
     Uri server;
     bool? lastHealth;
@@ -43,7 +49,7 @@ internal sealed class LyraelDesktop : ApplicationContext
                    SafeOrigin("http://127.0.0.1:18063/gui/") &&
                    SafeOrigin(DefaultUrl) && !SafeOrigin("https://example.net/gui/") &&
                    !SafeOrigin("https://lyrael.example.ts.net/gui/..") &&
-                   SafeOrigin("https://lyrael.example.ts.net/gui/") && LyraelUpdate.SelfTest() && WindowPlacement.SelfTest() ? 0 : 1;
+                   SafeOrigin("https://lyrael.example.ts.net/gui/") && LyraelUpdate.SelfTest() && WindowPlacement.SelfTest() && MemoryVoteNotice.SelfTest() && ChatNotice.SelfTest() ? 0 : 1;
         }
         SetCurrentProcessExplicitAppUserModelID("Kaindanin.LyraelDesktop");
         EmbeddedBrowser.Register();
@@ -71,12 +77,20 @@ internal sealed class LyraelDesktop : ApplicationContext
         openSignal=signal;configureSignal=settingsSignal;
         server=Server();
         menu=new DesktopTrayMenu(ExitThread);
-        using(var key=Registry.CurrentUser.OpenSubKey(Settings))savedPalette=key==null?null:key.GetValue("DesktopThemePalette") as string;
+        using(var key=Registry.CurrentUser.OpenSubKey(Settings)){
+            savedPalette=key==null?null:key.GetValue("DesktopThemePalette") as string;
+            if(key!=null)memoryVotes.Remember(key.GetValue(LastMemoryVoteRevision) as string);
+        }
         menu.UsePalette(TrayPalette.Decode(savedPalette));
         tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Malva",ContextMenuStrip=menu,Visible=true};
         tray.DoubleClick+=delegate {Open();};
+        tray.BalloonTipClicked+=delegate{
+            bool openVotes=voteBalloon.HasValue && notificationClock.Elapsed-voteBalloon.Value<TimeSpan.FromMinutes(2);
+            voteBalloon=null;
+            Open(openVotes);
+        };
         pulse=new System.Windows.Forms.Timer{Interval=15000};
-        pulse.Tick+=delegate {Check();};
+        pulse.Tick+=delegate {if(chat!=null)chat.PollChatNotices();Check();};
         pulse.Start();
         openPoll=new System.Windows.Forms.Timer{Interval=200};
         openPoll.Tick+=delegate{if(openSignal.WaitOne(0))Open();if(configureSignal.WaitOne(0))Configure();};
@@ -93,9 +107,13 @@ internal sealed class LyraelDesktop : ApplicationContext
         await next.Initialize();
     }
 
-    void Open(){
-        try {if(chat==null)CreateChat();chat.Present();Record("Ventana de chat abierta.",false);}
-        catch(Exception){MessageBox.Show("No pude abrir la ventana de Malva.", "Malva");}
+    void Open(bool openVotes=false){
+        if(disposed)return;
+        try{
+            if(chat==null)CreateChat();
+            if(openVotes)chat.PresentMemoryVotes();else chat.Present();
+            Record("Ventana de chat abierta.",false);
+        }catch(Exception){MessageBox.Show("No pude abrir la ventana de Malva.", "Malva");}
     }
     void OpenDesktopSettings()
     {
@@ -121,6 +139,8 @@ internal sealed class LyraelDesktop : ApplicationContext
     internal async Task<DesktopResult> HandleDesktop(DesktopRequest request)
     {
         if(request.Action=="getUpdateStatus")return ReadUpdateStatus(request.Id);
+        if(request.Action==MemoryVoteNotice.Action)return NotifyMemoryVotes(request);
+        if(request.Action==ChatNotice.Action)return NotifyChatMessage(request);
         string error=null;
         try{
             switch(request.Action){
@@ -167,6 +187,69 @@ internal sealed class LyraelDesktop : ApplicationContext
             }
         }catch(Exception){error="No se pudo completar esa acción de escritorio.";}
         return new DesktopResult{id=request.Id,ok=error==null,state=request.Action=="theme"?null:State(),error=error};
+    }
+
+    DesktopResult NotifyMemoryVotes(DesktopRequest request)
+    {
+        var result=new DesktopResult{id=request.Id,ok=false};
+        if(disposed)return result;
+        var now=notificationClock.Elapsed;
+        var decision=memoryVotes.Decide(request.Revision,now);
+        if(decision==MemoryVoteDecision.Invalid)return result;
+        if(decision==MemoryVoteDecision.RateLimited){
+            result.error=MemoryVoteNotice.RateLimitError;
+            return result;
+        }
+        if(decision==MemoryVoteDecision.Show){
+            try{
+                tray.ShowBalloonTip(5000,MemoryVoteNotice.Title,MemoryVoteNotice.Body,ToolTipIcon.Info);
+                voteBalloon=now;
+            }catch(InvalidOperationException){return result;}
+            memoryVotes.Shown(request.Revision,now);
+            // The on-screen message is fixed and only one opaque value survives a restart.
+            try{
+                using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue(LastMemoryVoteRevision,request.Revision);
+            }catch(Exception){}
+        }
+        result.ok=true;
+        return result;
+    }
+
+    DesktopResult NotifyChatMessage(DesktopRequest request)
+    {
+        var result=new DesktopResult{id=request.Id,ok=false};
+        if(disposed || chat==null || !MemoryVoteNotice.ValidRevision(request.Revision))return result;
+        if(request.CurrentChat && chat.IsForegroundChat()){
+            chatNotices.Remember(request.Revision);
+            result.ok=true;
+            return result;
+        }
+        var now=notificationClock.Elapsed;
+        var decision=chatNotices.Decide(request.Revision,now);
+        if(decision==MemoryVoteDecision.Duplicate){result.ok=true;return result;}
+        if(decision==MemoryVoteDecision.RateLimited){result.error=ChatNotice.RateLimitError;return result;}
+        if(decision!=MemoryVoteDecision.Show)return result;
+        if(!ChatNotice.InteractiveDesktop()){result.error=ChatNotice.UnavailableError;return result;}
+
+        if(chatPopup!=null)chatPopup.Close();
+        ChatNoticePopup shown=null;
+        try{
+            shown=new ChatNoticePopup(request.Avatar,request.Initials,menu.Palette,()=>Open());
+            shown.FormClosed+=delegate{if(chatPopup==shown)chatPopup=null;};
+            chatPopup=shown;
+            shown.Present();
+        }catch(Exception){
+            if(shown!=null)shown.Dispose();
+            chatPopup=null;
+            // Last resort: a generic native alert, without the speaker's photo.
+            try{
+                voteBalloon=null;
+                tray.ShowBalloonTip(5000,ChatNotice.Title,ChatNotice.Body,ToolTipIcon.Info);
+            }catch(InvalidOperationException){result.error=ChatNotice.UnavailableError;return result;}
+        }
+        chatNotices.Shown(request.Revision,now);
+        result.ok=true;
+        return result;
     }
 
     bool Confirm(string message,string caption)
@@ -244,6 +327,8 @@ internal sealed class LyraelDesktop : ApplicationContext
                     MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue("Url",next.AbsoluteUri);
                 server=next;
+                voteBalloon=null;
+                if(chatPopup!=null)chatPopup.Close();
                 lastHealth=null;
                 form.DialogResult=DialogResult.OK;
             };
@@ -276,7 +361,10 @@ internal sealed class LyraelDesktop : ApplicationContext
     void Record(string message,bool balloon){
         if(activity.Count>=20) activity.Dequeue();
         activity.Enqueue(DateTime.Now.ToString("HH:mm")+"  "+message);
-        if(balloon)tray.ShowBalloonTip(3000,"Malva",message,ToolTipIcon.Info);
+        if(balloon){
+            voteBalloon=null;
+            tray.ShowBalloonTip(3000,"Malva",message,ToolTipIcon.Info);
+        }
     }
     async void Check(){
         if(Interlocked.Exchange(ref checking,1)!=0)return;
@@ -310,6 +398,7 @@ internal sealed class LyraelDesktop : ApplicationContext
         openPoll.Stop();openPoll.Dispose();
         pulse.Stop();pulse.Dispose();
         if(desktopSettings!=null)desktopSettings.Close();
+        if(chatPopup!=null)chatPopup.Close();
         if(chat!=null)chat.ClosePermanently();
         tray.Visible=false;tray.Dispose();menu.Dispose();
         base.ExitThreadCore();

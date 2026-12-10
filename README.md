@@ -16,6 +16,12 @@ El instalador coloca un acceso en Inicio y permite desinstalar desde Windows sin
 
 Si el servidor aún no admite los ajustes en la web, busca **Ajustes de escritorio** en la ventana. Si no responde, quedan disponibles **Cambiar servidor** y **Reintentar**. También puedes abrir el diálogo nativo con `MalvaDesktop.exe --configure`.
 
+## Avisos de escritorio
+
+Con una sesión iniciada y el chat de Malva cargado, el servidor compatible puede avisarte en la bandeja de Windows de una votación de recuerdos pendiente, incluso con la ventana oculta. El aviso no incluye el texto del recuerdo, cuentas ni otros datos de la conversación. Al pulsarlo se abre **Relación con Malva** en la propia aplicación. Windows puede silenciar estos avisos según sus ajustes de notificaciones.
+
+Para los mensajes nuevos, la app compatible muestra un aviso discreto con el retrato o las iniciales del remitente sin enseñar el texto. No lo muestra si tienes esa misma conversación abierta en la ventana activa. Pulsarlo enfoca Malva. El retrato solo se usa en la ventana temporal del escritorio, no se guarda en disco ni se añade al Centro de notificaciones.
+
 ## Ventana y retrato
 
 La app recuerda por equipo dónde se cerró la ventana, su tamaño y si estaba maximizada. Si desconectas un monitor, la ventana vuelve a una pantalla disponible.

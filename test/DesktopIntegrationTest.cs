@@ -21,7 +21,7 @@ internal static class DesktopIntegrationTest
     static readonly ConcurrentQueue<string> desktopResults=new ConcurrentQueue<string>();
     static volatile bool tryWrongRoute,unavailable,legacy;
     static volatile int legacyMode;
-    static int servedNewPage,servedFrame;
+    static int servedNewPage,servedFrame,seenRelationship;
     const string BridgeHtml=@"<script>
        const send=(id,action,extra={})=>chrome.webview.postMessage({kind:'malva-desktop',id,action,...extra});
        const palette=(dark,background,foreground,border,hover)=>({theme:{dark,background,foreground,border,hover}});
@@ -30,6 +30,12 @@ internal static class DesktopIntegrationTest
        });
        history.pushState(null,'','/gui/account/?desktop=1');
        send('account-theme','theme',palette(true,'#151719','#edefee','#26282a','#202325'));
+       send('vote-1','notifyMemoryVotes',{revision:'a'.repeat(64)});
+       send('chat-1','notifyChatMessage',{revision:'b'.repeat(64),current:true,initials:'Q'});
+       send('reject-vote-title','notifyMemoryVotes',{revision:'a'.repeat(64),title:'not allowed'});
+       send('reject-vote-uppercase','notifyMemoryVotes',{revision:'A'.repeat(64)});
+       send('reject-chat-message','notifyChatMessage',{revision:'a'.repeat(64),current:false,body:'not allowed'});
+       send('reject-chat-bad-png','notifyChatMessage',{revision:'a'.repeat(64),current:false,avatar:'data:image/png;base64,AAAA'});
        send('reject-account-get','get');
        send('reject-account-update-status','getUpdateStatus');
        setTimeout(()=>{
@@ -60,7 +66,8 @@ internal static class DesktopIntegrationTest
 </style><script>
 let previous=-1;
 chrome.webview.addEventListener('message',e=>{
-  if(e.data.kind==='malva-desktop-result') fetch('/qa-bridge',{method:'POST',body:JSON.stringify(e.data)});
+  if(e.data.kind==='malva-desktop-result' || e.data.kind==='malva-desktop-chat-poll')
+    fetch('/qa-bridge',{method:'POST',body:JSON.stringify(e.data)});
 });
 setInterval(async()=>{
   const mode=Number(await (await fetch('/qa-legacy-mode')).text());
@@ -76,6 +83,10 @@ setInterval(async()=>{
     chrome.webview.postMessage({kind:'malva-desktop',id:'legacy-becomes-modern',action:'get'});
     chrome.webview.postMessage({kind:'malva-desktop',id:'modern-theme-test',action:'theme',
       theme:{dark:true,background:'#131517',foreground:'#efeff1',border:'#26282a',hover:'#202123'}});
+  }
+  if(mode===5){
+    chrome.webview.postMessage({kind:'malva-desktop',id:'hidden-vote',action:'notifyMemoryVotes',revision:'a'.repeat(64)});
+    chrome.webview.postMessage({kind:'malva-desktop',id:'hidden-chat',action:'notifyChatMessage',revision:'b'.repeat(64),current:true});
   }
 },160);
 </script>";
@@ -138,8 +149,19 @@ setInterval(async()=>{
                         output.StatusCode=tryWrongRoute?200:204;
                     }else if(path=="/gui/unexpected" || path=="/child"){
                         if(path=="/gui/unexpected")Interlocked.Increment(ref servedNewPage);else Interlocked.Increment(ref servedFrame);
-                        var body=System.Text.Encoding.UTF8.GetBytes("<script>chrome.webview.postMessage({kind:'malva-desktop',id:'reject-"+(path=="/gui/unexpected"?"other":"child")+"',action:'get'});</script>");
+                        var name=path=="/gui/unexpected"?"other":"child";
+                        var body=System.Text.Encoding.UTF8.GetBytes("<script>"+
+                            "chrome.webview.postMessage({kind:'malva-desktop',id:'reject-"+name+"',action:'get'});"+
+                            "chrome.webview.postMessage({kind:'malva-desktop',id:'reject-notice-"+name+"',action:'notifyChatMessage',revision:'b'.repeat(64),current:false});"+
+                            "chrome.webview.postMessage({kind:'malva-desktop',id:'reject-vote-"+name+"',action:'notifyMemoryVotes',revision:'b'.repeat(64)});</script>");
                         output.ContentType="text/html; charset=utf-8";output.ContentLength64=body.Length;output.OutputStream.Write(body,0,body.Length);
+                    }else if(path=="/gui/lyrael-relationship"){
+                        if((request.Request.Headers["Cookie"]??"").IndexOf("qa=yes",StringComparison.Ordinal)<0)output.StatusCode=401;
+                        else{
+                            Interlocked.Increment(ref seenRelationship);
+                            var fixedPage=System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Relación con Malva (fixture)</title>");
+                            output.ContentType="text/html; charset=utf-8";output.ContentLength64=fixedPage.Length;output.OutputStream.Write(fixedPage,0,fixedPage.Length);
+                        }
                     }else if(path=="/gui/" && unavailable){
                         output.StatusCode=503;
                     }else if(path=="/gui/"||path=="/health"){
@@ -327,6 +349,13 @@ setInterval(async()=>{
             await Task.Delay(700);
             if(colors.Count!=count || entry.Visible)throw new Exception("Legacy sampler overrode modern palette or controls");
             Console.WriteLine("Passed: stale legacy samples cannot overwrite a modern theme");
+            compat.Close();
+            if(compat.Visible || compat.IsForegroundChat())throw new Exception("Test window did not hide to tray");
+            compat.PollChatNotices();
+            legacyMode=5;
+            await Require(()=>requests.Contains("hidden-vote") && requests.Contains("hidden-chat") &&
+                desktopResults.Any(x=>x.Contains("malva-desktop-chat-poll")),"hidden WebView receives native poll and can still post both notification kinds");
+            if(compat.Visible)throw new Exception("A notification request focused the app");
             compat.ClosePermanently();
         }
         legacy=false;
@@ -345,8 +374,8 @@ setInterval(async()=>{
             await chat.Initialize();
             await Require(()=>seenGui>0 && lastIcon.R>100 && lastIcon.B<30,"real embedded WebView2 chat using authenticated portrait");
             CheckShortcut(chat.Icon,profile);
-            await Require(()=>desktopResults.Count>=8 && servedFrame>0,"real /gui/settings SPA bridge replies to valid requests");
-            var ids=new[]{"account-theme","get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1"};
+            await Require(()=>desktopResults.Count>=10 && servedFrame>0,"real SPA WebView bridge replies to exact native settings and notification requests");
+            var ids=new[]{"account-theme","get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1","vote-1","chat-1"};
             if(!ids.OrderBy(x=>x).SequenceEqual(desktopCalls.OrderBy(x=>x)) || desktopResults.Any(x=>!x.Contains("malva-desktop-result")) ||
                !desktopResults.Any(x=>x.Contains("fixture activity") && x.Contains("0.1.5") && x.Contains("online")))
                 throw new Exception("Unexpected dispatch, denied request, or state payload");
@@ -354,6 +383,9 @@ setInterval(async()=>{
             if(!desktopResults.Any(x=>x.Contains("account-theme") && !x.Contains("state")))
                 throw new Exception("Account theme reply exposed desktop state");
             Console.WriteLine("Passed: Account route accepted theme without exposing local settings");
+            if(new[]{"vote-1","chat-1"}.Any(id=>!desktopResults.Any(x=>x.Contains(id) && !x.Contains("state"))))
+                throw new Exception("Notification acknowledgements exposed more than acknowledgement");
+            Console.WriteLine("Passed: notification requests from the allowed account route expose no native state");
             int exits=0;
             using(var menu=new DesktopTrayMenu(()=>++exits)){
                 CheckTray(menu,desktopPalettes.ToArray(),profile);
@@ -391,6 +423,10 @@ setInterval(async()=>{
             await Task.Delay(350);
             if(!ids.OrderBy(x=>x).SequenceEqual(desktopCalls.OrderBy(x=>x)))throw new Exception("Desktop bridge accepted a same-origin non-chat document");
             tryWrongRoute=false;
+            int votes=seenRelationship;
+            chat.Hide();
+            chat.PresentMemoryVotes();
+            await Require(()=>chat.Visible && seenRelationship>votes,"native vote click target opens fixed same-origin Relación con Malva with existing session");
             chat.ClosePermanently();
         }
         var previous=saved;
@@ -420,6 +456,38 @@ setInterval(async()=>{
             offline.ClosePermanently();
         }
         await TestLegacyTransition(origin,profile,previous);
+        CheckChatNoticePopup(profile);
     }
+
+    static void CheckChatNoticePopup(string profile)
+    {
+        if(!ChatNotice.InteractiveDesktop()){
+            Console.WriteLine("Skipped: foreground/popup visual check requires an interactive desktop");
+            return;
+        }
+        int clicked=0;
+        var before=GetForegroundWindow();
+        const string pixel="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        byte[] png;
+        if(!ChatNotice.ReadAvatar(pixel,out png))throw new Exception("Synthetic portrait rejected");
+        using(var popup=new ChatNoticePopup(png,"Q",TrayPalette.Default(true),()=>++clicked)){
+            popup.Present();
+            if(!IsWindowVisible(popup.Handle) || popup.Handle==GetForegroundWindow())
+                throw new Exception("A chat notice tried to steal focus");
+            using(var picture=popup.Snapshot()){
+                picture.Save(Path.Combine(profile,"chat-notice-preview.png"));var avatar=picture.GetPixel(popup.LogicalToDeviceUnits(30),picture.Height/2);
+                if(avatar.R<200 || avatar.B>50 || picture.GetPixel(0,0).A!=0)
+                    throw new Exception("Chat notice did not use a circular portrait and transparent corner: "+avatar+" corner="+picture.GetPixel(0,0));
+            }
+            var inside=new IntPtr(20|(20<<16));
+            SendMessage(popup.Handle,0x0201,new IntPtr(1),inside);
+            SendMessage(popup.Handle,0x0202,IntPtr.Zero,inside);
+            if(clicked!=1 || (!popup.IsDisposed && IsWindowVisible(popup.Handle)))throw new Exception("Chat notice click did not dismiss and open");
+        }
+        Console.WriteLine("Passed: native chat notice with synthetic portrait and transparent corners did not steal focus; click opened Malva");
+    }
+
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wparam,IntPtr lparam);
 }
