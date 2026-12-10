@@ -27,6 +27,11 @@
       REMOVE ~= "ALL" OR (Installed AND NOT REINSTALL) OR NOT LYRAELNEWERFILE
     </Condition>
     <Condition Message="Malva solo se puede instalar para el usuario actual.">NOT ALLUSERS OR REMOVE ~= "ALL"</Condition>
+    <Property Id="MALVAINSTALLERURL" Value="not-configured" Secure="yes" />
+    <Property Id="EXISTINGMALVAURL">
+      <RegistrySearch Id="CurrentMalvaUrl" Root="HKCU"
+        Key="Software\$(var.RegistryMarker)" Name="Url" Type="raw" />
+    </Property>
     <Property Id="STARTMENUOPTIN" Secure="yes" />
     <Property Id="AUTOSTARTOPTIN" Secure="yes" />
     <Property Id="LYRAELRUN">
@@ -53,6 +58,12 @@
               <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="ThirdPartyNoticesInstalled" Type="integer" Value="1" KeyPath="yes" />
               <File Id="WebViewNotice" Name="Microsoft-WebView2-NOTICE.txt" Source="$(var.Notice)" />
             </Component>
+            <!-- A first-install default only. It never replaces a saved address or removes it on uninstall. -->
+            <Component Id="MalvaInitialServer" Guid="$(var.InitialServerGuid)" Permanent="yes" NeverOverwrite="yes">
+              <Condition>MALVAINSTALLERURL &lt;&gt; "not-configured" AND NOT EXISTINGMALVAURL</Condition>
+              <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)" Name="Url"
+                             Type="string" Value="[MALVAINSTALLERURL]" KeyPath="yes" />
+            </Component>
             <Component Id="LyraelInstallMarker" Guid="$(var.MarkerGuid)">
               <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="Location"
                              Type="string" Value="[LyraelInstallDir]" KeyPath="yes" />
@@ -78,6 +89,7 @@
       <ComponentRef Id="LyraelStartupTool" />
       <ComponentRef Id="LyraelNotices" />
       <ComponentRef Id="LyraelInstallMarker" />
+      <ComponentRef Id="MalvaInitialServer" />
     </Feature>
     <Feature Id="StartMenuFeature" Title="Acceso al menú Inicio" Level="2">
       <Condition Level="1">STARTMENUOPTIN = "1"</Condition>

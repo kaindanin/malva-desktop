@@ -56,7 +56,7 @@ $all=@{
     UpgradeCode='57bb8f23-e480-4c79-8f31-ce868966dafd';
     ProgramGuid='d98ad95a-6c8e-4e16-bd97-3110ab792643'; StartupGuid='f5099e50-8db7-4759-a011-6d8918653157';
     NoticeGuid='62c8eb17-f468-475a-801f-5a65c00a7b83'; MarkerGuid='8bf9f42b-b74c-4261-b456-541744329f52';
-    ShortcutGuid='54b34da7-fdb8-4645-81e9-e4bf43379368'
+    ShortcutGuid='54b34da7-fdb8-4645-81e9-e4bf43379368'; InitialServerGuid='46da3571-63ec-4096-8ec6-1f3a5bd7c720'
 }
 if($IsolatedTest){
     $all.ProductName='Malva (prueba de instalador)'
