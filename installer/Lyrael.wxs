@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="$(var.ProductName)" Language="3082" Codepage="1252"
+           Version="$(var.Version)" Manufacturer="Malva Desktop" UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+             Description="Instalación de Malva para el usuario actual" />
+    <MajorUpgrade DowngradeErrorMessage="Ya tienes una versión más reciente de Malva."
+                  Schedule="afterInstallInitialize" MigrateFeatures="yes" AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="ARPINSTALLLOCATION">
+      <RegistrySearch Id="CurrentInstallMarker" Root="HKCU"
+        Key="Software\$(var.RegistryMarker)\Installer" Name="Location" Type="raw" />
+    </Property>
+    <Property Id="NET48RELEASE">
+      <RegistrySearch Id="Net48Release" Root="HKLM"
+        Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" Name="Release" Type="raw" />
+    </Property>
+    <Condition Message="Malva necesita .NET Framework 4.8 o posterior.">Installed OR NET48RELEASE &gt;= "#528040"</Condition>
+    <Property Id="LYRAELNEWERFILE">
+      <DirectorySearch Id="FindExistingLyraelProgram" Path="[LocalAppDataFolder]Programs\$(var.ProgramFolder)">
+        <FileSearch Id="FindNewerApplication" Name="MalvaDesktop.exe" MinVersion="$(var.NextFileVersion)" />
+      </DirectorySearch>
+    </Property>
+    <Condition Message="No se puede reemplazar la aplicación por una versión anterior.">
+      REMOVE ~= "ALL" OR (Installed AND NOT REINSTALL) OR NOT LYRAELNEWERFILE
+    </Condition>
+    <Condition Message="Malva solo se puede instalar para el usuario actual.">NOT ALLUSERS OR REMOVE ~= "ALL"</Condition>
+    <Property Id="STARTMENUOPTIN" Secure="yes" />
+    <Property Id="AUTOSTARTOPTIN" Secure="yes" />
+    <Property Id="LYRAELRUN">
+      <RegistrySearch Id="GetLyraelRun" Root="HKCU"
+        Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="$(var.RunValue)" Type="raw" />
+    </Property>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsLocal" Name="Programs">
+          <Directory Id="LyraelInstallDir" Name="$(var.ProgramFolder)">
+            <Component Id="LyraelProgram" Guid="$(var.ProgramGuid)">
+              <File Id="LyraelExe" Source="$(var.ApplicationExe)" />
+              <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="ClientInstalled" Type="integer" Value="1" KeyPath="yes" />
+              <RemoveFolder Id="TidyProgramFolder" On="uninstall" />
+              <RemoveFolder Id="TidyEmptyProgramsParent" Directory="ProgramsLocal" On="uninstall" />
+            </Component>
+            <Component Id="LyraelStartupTool" Guid="$(var.StartupGuid)">
+              <File Id="StartupTool" Source="$(var.StartupToolExe)" />
+              <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="StartupToolInstalled" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+            <Component Id="LyraelNotices" Guid="$(var.NoticeGuid)">
+              <File Id="WebViewLicense" Name="Microsoft-WebView2-LICENSE.txt" Source="$(var.License)" />
+              <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="ThirdPartyNoticesInstalled" Type="integer" Value="1" KeyPath="yes" />
+              <File Id="WebViewNotice" Name="Microsoft-WebView2-NOTICE.txt" Source="$(var.Notice)" />
+            </Component>
+            <Component Id="LyraelInstallMarker" Guid="$(var.MarkerGuid)">
+              <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="Location"
+                             Type="string" Value="[LyraelInstallDir]" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="LyraelStartMenuFolder" Name="$(var.ProgramFolder)">
+           <Component Id="LyraelShortcut" Guid="$(var.ShortcutGuid)">
+             <Shortcut Id="LyraelStartMenu" Name="$(var.ProductName)" Description="Abrir Malva"
+                       Target="[LyraelInstallDir]MalvaDesktop.exe" WorkingDirectory="LyraelInstallDir" />
+             <RemoveFolder Id="TidyStartMenuFolder" On="uninstall" />
+             <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="StartMenuShortcut"
+                            Type="integer" Value="1" KeyPath="yes" />
+           </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Client" Title="$(var.ProductName)" Level="1" Absent="disallow">
+      <ComponentRef Id="LyraelProgram" />
+      <ComponentRef Id="LyraelStartupTool" />
+      <ComponentRef Id="LyraelNotices" />
+      <ComponentRef Id="LyraelInstallMarker" />
+    </Feature>
+    <Feature Id="StartMenuFeature" Title="Acceso al menú Inicio" Level="2">
+      <Condition Level="1">STARTMENUOPTIN = "1"</Condition>
+      <ComponentRef Id="LyraelShortcut" />
+    </Feature>
+
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[LyraelInstallDir]" After="CostFinalize" Sequence="execute" />
+    <SetProperty Id="EXPECTEDRUN" Value="&quot;[LyraelInstallDir]MalvaDesktop.exe&quot; --tray" After="CostFinalize" Sequence="execute" />
+    <!-- Impersonated limited Windows Installer actions. The helper is deliberately incapable of touching any other command. -->
+    <CustomAction Id="ApplyStartupOptIn" FileKey="StartupTool" ExeCommand="--enable"
+                  Execute="commit" Return="ignore" Impersonate="yes" />
+    <CustomAction Id="ClearOwnStartup" FileKey="StartupTool" ExeCommand="--remove"
+                  Execute="deferred" Return="ignore" Impersonate="yes" />
+    <CustomAction Id="RestoreOwnStartup" FileKey="StartupTool" ExeCommand="--enable"
+                  Execute="rollback" Return="ignore" Impersonate="yes" />
+    <CustomAction Id="MigrateOwnStartup" FileKey="StartupTool" ExeCommand="--migrate"
+                  Execute="commit" Return="ignore" Impersonate="yes" />
+    <CustomAction Id="ApplyCachedIcon" FileKey="StartupTool" ExeCommand="--refresh-icon"
+                  Execute="commit" Return="ignore" Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="ApplyCachedIcon" After="MigrateOwnStartup">NOT Installed</Custom>
+      <Custom Action="MigrateOwnStartup" After="ApplyStartupOptIn">NOT Installed AND WIX_UPGRADE_DETECTED AND NOT AUTOSTARTOPTIN</Custom>
+      <Custom Action="RestoreOwnStartup" Before="ClearOwnStartup">REMOVE ~= "ALL" AND NOT UPGRADINGPRODUCTCODE AND LYRAELRUN = EXPECTEDRUN</Custom>
+      <Custom Action="ClearOwnStartup" Before="RemoveFiles">REMOVE ~= "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="ApplyStartupOptIn" After="InstallFiles">NOT Installed AND AUTOSTARTOPTIN = "1"</Custom>
+    </InstallExecuteSequence>
+
+    <UIRef Id="WixUI_Common" />
+    <UI>
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Dialog Id="LyraelInstall" Width="370" Height="218" Title="Instalar $(var.ProductName)">
+        <Control Id="Heading" Type="Text" X="16" Y="14" Width="339" Height="18"
+                 Text="{\LyraelHeading}Instalar $(var.ProductName)" />
+        <Control Id="Description" Type="Text" X="16" Y="38" Width="337" Height="33"
+                 Text="Se instala solo para tu usuario. No necesita permisos de administrador. Tus ajustes y la sesión se guardan por separado." />
+        <Control Id="CloseFirst" Type="Text" X="16" Y="75" Width="337" Height="21"
+                 Text="Si Malva está abierta, sal de la bandeja antes de continuar." />
+        <Control Id="StartMenu" Type="CheckBox" X="16" Y="108" Width="331" Height="16"
+                 Property="STARTMENUOPTIN" CheckBoxValue="1" Text="Añadir un acceso al menú Inicio" />
+        <Control Id="AutoStart" Type="CheckBox" X="16" Y="131" Width="331" Height="16"
+                 Property="AUTOSTARTOPTIN" CheckBoxValue="1" Text="Abrir la bandeja de Malva al iniciar Windows" />
+        <Control Id="Install" Type="PushButton" X="207" Y="184" Width="68" Height="19" Default="yes" Text="Instalar">
+          <Publish Event="AddLocal" Value="StartMenuFeature" Order="1">STARTMENUOPTIN = "1"</Publish>
+          <Publish Event="Remove" Value="StartMenuFeature" Order="2">NOT STARTMENUOPTIN AND NOT WIX_UPGRADE_DETECTED</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="3">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="285" Y="184" Width="68" Height="19" Cancel="yes" Text="Cancelar">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+      <Dialog Id="LyraelInstalled" Width="370" Height="112" Title="$(var.ProductName) ya está instalada">
+        <Control Id="Description" Type="Text" X="16" Y="15" Width="336" Height="43"
+                 Text="$(var.ProductName) ya está instalada. Para abrirla, busca Malva o ejecuta MalvaDesktop.exe. Puedes desinstalarla desde Aplicaciones instaladas de Windows." />
+        <Control Id="Done" Type="PushButton" X="285" Y="77" Width="68" Height="19" Default="yes" Cancel="yes" Text="Cerrar">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+      </Dialog>
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <TextStyle Id="LyraelBody" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="LyraelHeading" FaceName="Segoe UI" Size="14" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="LyraelBody" />
+      <InstallUISequence>
+        <Show Dialog="LyraelInstall" After="CostFinalize">NOT Installed</Show>
+        <Show Dialog="LyraelInstalled" After="LyraelInstall">Installed AND NOT REMOVE</Show>
+        <Show Dialog="ProgressDlg" Before="ExecuteAction">1</Show>
+      </InstallUISequence>
+    </UI>
+  </Product>
+</Wix>

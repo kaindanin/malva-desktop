@@ -13,20 +13,20 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Lyrael Desktop")]
-[assembly: AssemblyProduct("Lyrael Desktop")]
+[assembly: AssemblyTitle("Malva")]
+[assembly: AssemblyProduct("Malva")]
 
 internal static class LyraelUpdate
 {
-    internal const string Repo = "kaindanin/lyrael-desktop";
-    internal const string Asset = "LyraelDesktop.exe";
+    internal const string Repo = "kaindanin/malva-desktop";
+    internal const string Asset = "MalvaDesktop.exe";
     const string Api = "https://api.github.com/repos/" + Repo + "/releases/latest";
     const int MaxDownload = 16 * 1024 * 1024;
     const int MaxMetadata = 128 * 1024;
     static readonly Version Installed = typeof(LyraelUpdate).Assembly.GetName().Version;
     static readonly Regex TagPattern = new Regex(@"^v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$", RegexOptions.CultureInvariant);
     static readonly Regex HashPattern = new Regex(@"^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
-    static readonly Regex StagePattern = new Regex(@"^lyrael-update-[a-f0-9]{32}$", RegexOptions.CultureInvariant);
+    static readonly Regex StagePattern = new Regex(@"^malva-update-[a-f0-9]{32}$", RegexOptions.CultureInvariant);
 
     sealed class Release {
         public Version Version;
@@ -79,7 +79,7 @@ internal static class LyraelUpdate
     static HttpClient NewClient()
     {
         var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}) {Timeout=TimeSpan.FromSeconds(25)};
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("LyraelDesktop/"+Installed.ToString(3));
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("MalvaDesktop/"+Installed.ToString(3));
         return client;
     }
 
@@ -117,20 +117,20 @@ internal static class LyraelUpdate
             Release update;
             using(var meta=await Fetch(client,new Uri(Api),false)){
                 if(meta.StatusCode==HttpStatusCode.NotFound) {
-                    MessageBox.Show("No hay una versión estable publicada en GitHub.","Lyrael Desktop");
+                    MessageBox.Show("No hay una versión estable publicada en GitHub.","Malva");
                     return false;
                 }
                 update=Decode(await meta.Content.ReadAsStringAsync(),Installed);
             }
-            if(update==null){MessageBox.Show("Ya tienes la última versión estable ("+Installed.ToString(3)+").","Lyrael Desktop");return false;}
-            if(MessageBox.Show("Está disponible Lyrael Desktop "+update.Version+".\n\n"+
+            if(update==null){MessageBox.Show("Ya tienes la última versión estable ("+Installed.ToString(3)+").","Malva");return false;}
+            if(MessageBox.Show("Está disponible Malva "+update.Version+".\n\n"+
                 "Se descargará desde GitHub y se reiniciará solo esta aplicación. ¿Instalar ahora?",
-                "Actualizar Lyrael Desktop",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                "Actualizar Malva",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
             var target=Application.ExecutablePath;
             if(!String.Equals(Path.GetFileName(target),Asset,StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Para actualizar, el ejecutable debe llamarse "+Asset+".");
-            string stage=Path.Combine(Path.GetDirectoryName(target),"lyrael-update-"+Guid.NewGuid().ToString("N"));
+            string stage=Path.Combine(Path.GetDirectoryName(target),"malva-update-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
             string candidate=Path.Combine(stage,"candidate.exe");
             try {
@@ -209,7 +209,7 @@ internal static class LyraelUpdate
             } else {
                 try{using(var restarted=Run(target,"--tray")){}}catch(Exception){}
             }
-            MessageBox.Show("No se pudo completar la actualización. Si Lyrael no vuelve a abrirse, vuelve a iniciarla desde el acceso habitual.","Lyrael Desktop");
+            MessageBox.Show("No se pudo completar la actualización. Si Malva no vuelve a abrirse, vuelve a iniciarla desde el acceso habitual.","Malva");
             return 1;
         }
     }
