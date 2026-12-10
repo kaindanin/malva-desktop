@@ -78,6 +78,9 @@ internal static class LyraelUpdate
 
     static HttpClient NewClient()
     {
+        // The standalone Framework compiler can otherwise default to SSL 3.0 and TLS 1.0.
+        // Require TLS 1.2 for GitHub and keep normal Windows certificate validation.
+        ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}) {Timeout=TimeSpan.FromSeconds(25)};
         client.DefaultRequestHeaders.UserAgent.ParseAdd("MalvaDesktop/"+Installed.ToString(3));
         return client;

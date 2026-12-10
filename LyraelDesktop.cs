@@ -70,6 +70,12 @@ internal sealed class LyraelDesktop : ApplicationContext
         updateMenu.Click+=async delegate {
             updateMenu.Enabled=false;
             try { if(await LyraelUpdate.OfferAsync()) ExitThread(); }
+            catch(System.Net.Http.HttpRequestException) {
+                MessageBox.Show("No se pudo conectar con GitHub. Comprueba tu conexión y vuelve a intentarlo.","Malva");
+            }
+            catch(System.Threading.Tasks.TaskCanceledException) {
+                MessageBox.Show("GitHub no respondió a tiempo. Prueba de nuevo en un momento.","Malva");
+            }
             catch(Exception e) {MessageBox.Show("No se pudo actualizar: "+e.Message,"Malva");}
             finally { if(!updateMenu.IsDisposed)updateMenu.Enabled=true; }
         };
