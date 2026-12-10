@@ -113,20 +113,20 @@ internal static class LyraelUpdate
     static Process Run(string path,string flags)
     { return Process.Start(new ProcessStartInfo(path,flags){UseShellExecute=false,CreateNoWindow=true}); }
 
-    internal static async Task<bool> OfferAsync()
+    internal static async Task<bool> OfferAsync(IWin32Window owner=null)
     {
         using(var client=NewClient()){
             client.MaxResponseContentBufferSize=MaxMetadata;
             Release update;
             using(var meta=await Fetch(client,new Uri(Api),false)){
                 if(meta.StatusCode==HttpStatusCode.NotFound) {
-                    MessageBox.Show("No hay una versión estable publicada en GitHub.","Malva");
+                    MessageBox.Show(owner,"No hay una versión estable publicada en GitHub.","Malva");
                     return false;
                 }
                 update=Decode(await meta.Content.ReadAsStringAsync(),Installed);
             }
-            if(update==null){MessageBox.Show("Ya tienes la última versión estable ("+Installed.ToString(3)+").","Malva");return false;}
-            if(MessageBox.Show("Está disponible Malva "+update.Version+".\n\n"+
+            if(update==null){MessageBox.Show(owner,"Ya tienes la última versión estable ("+Installed.ToString(3)+").","Malva");return false;}
+            if(MessageBox.Show(owner,"Está disponible Malva "+update.Version+".\n\n"+
                 "Se descargará desde GitHub y se reiniciará solo esta aplicación. ¿Instalar ahora?",
                 "Actualizar Malva",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;

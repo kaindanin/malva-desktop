@@ -74,3 +74,57 @@ internal sealed class DesktopResult
     public DesktopState state{get;set;}
     public string error{get;set;}
 }
+
+internal static class LegacyWebPalette
+{
+    internal const string Prefix="legacy-theme-";
+    internal static string Script(string token)
+    {
+        return @"(() => {
+  if (typeof chrome?.webview?.postMessage !== 'function') return;
+  const root = document.documentElement;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d', { colorSpace: 'srgb', willReadFrequently: true });
+  if (!ctx) return;
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  let last = '', queued = false;
+  function color(value, background) {
+    if (!value || !CSS.supports('color', value)) return null;
+    ctx.clearRect(0,0,1,1);
+    if (background) {ctx.fillStyle=background;ctx.fillRect(0,0,1,1);}
+    ctx.fillStyle=value;ctx.fillRect(0,0,1,1);
+    const p=ctx.getImageData(0,0,1,1).data;
+    if (p[3]!==255) return null;
+    return '#' + Array.from(p.subarray(0,3),v=>v.toString(16).padStart(2,'0')).join('');
+  }
+  function sample() {
+    queued=false;
+    const css=getComputedStyle(root);
+    const background=color(css.getPropertyValue('--color-surface').trim()) ??
+      color(css.getPropertyValue('--color-bg-secondary').trim());
+    if (!background) return;
+    const foreground=color(css.getPropertyValue('--color-text').trim(),background);
+    const border=color(css.getPropertyValue('--color-border').trim(),background);
+    const hover=color(css.getPropertyValue('--color-bg-tertiary').trim(),background) ??
+      color(css.getPropertyValue('--color-bg-secondary').trim(),background);
+    if (!foreground || !border || !hover) return;
+    const dark=root.classList.contains('dark') || root.dataset.theme==='dark' ||
+      (!root.classList.contains('light') && root.dataset.theme!=='light' &&
+       (css.colorScheme==='dark' || (css.colorScheme!=='light' && media.matches)));
+    const theme={dark,background,foreground,border,hover};
+    const next=JSON.stringify(theme);
+    if (next!==last) {
+      last=next;
+      chrome.webview.postMessage({kind:'malva-desktop',id:'"+token+@"',action:'theme',theme});
+    }
+  }
+  function plan() {if (!queued) {queued=true;requestAnimationFrame(sample);}}
+  const observer=new MutationObserver(plan);
+  observer.observe(root,{attributes:true,attributeFilter:['class','style','data-theme']});
+  if (document.body) observer.observe(document.body,{attributes:true,attributeFilter:['class','style','data-theme']});
+  media.addEventListener('change',plan);
+  sample();
+})();";
+    }
+}

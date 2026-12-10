@@ -12,6 +12,8 @@ El cliente portátil puede usarse sin instalar. Para una instalación por usuari
 
 El clic derecho en el icono ofrece únicamente **Salir**. Este menú sigue el tema de la web. El panel **Escritorio** muestra el servidor, la conexión, la actividad local y la versión; también permite activar el inicio con Windows y las acciones locales. Calculadora y Bloc de notas siguen pidiendo confirmación cada vez y no hay control remoto.
 
+Si la web aún no tiene el panel **Escritorio**, verás un botón **Ajustes de escritorio** en la parte superior de la ventana de Malva. Es el panel nativo de transición: incluye la conexión, actividad, actualizaciones e inicio con Windows. Se oculta en cuanto la web compatible toma el relevo. El menú de la bandeja sigue el tema en ambos casos.
+
 Si la web no abre, la pantalla de recuperación ofrece **Cambiar servidor** y **Reintentar**. Para una versión anterior de la web sin panel Escritorio, también puedes ejecutar `MalvaDesktop.exe --configure`. Introduce la nueva dirección en el diálogo nativo y confirma el cambio: ningún enlace web puede reemplazar la dirección por sí solo.
 
 

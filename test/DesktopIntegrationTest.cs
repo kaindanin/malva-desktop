@@ -19,7 +19,8 @@ internal static class DesktopIntegrationTest
     static HttpListener fixture;
     static readonly List<string> desktopCalls=new List<string>(), desktopPalettes=new List<string>();
     static readonly ConcurrentQueue<string> desktopResults=new ConcurrentQueue<string>();
-    static volatile bool tryWrongRoute,unavailable;
+    static volatile bool tryWrongRoute,unavailable,legacy;
+    static volatile int legacyMode;
     static int servedNewPage,servedFrame;
     const string BridgeHtml=@"<script>
        const send=(id,action,extra={})=>chrome.webview.postMessage({kind:'malva-desktop',id,action,...extra});
@@ -50,6 +51,24 @@ internal static class DesktopIntegrationTest
        },250);
        setInterval(async()=>{if((await fetch('/qa-wrong-route')).status===200)location.href='/gui/unexpected';},250);
        </script><iframe src=""/child""></iframe>";
+
+    const string LegacyHtml=@"<style>
+:root { color-scheme:light; --color-surface:#fff;--color-bg-secondary:#f4f4f5;--color-bg-tertiary:#e4e4e7;--color-text:#09090b;--color-border:rgba(0,0,0,.08); }
+:root.dark { color-scheme:dark; --color-surface:#121214;--color-bg-secondary:#121214;--color-bg-tertiary:#18181b;--color-text:#ededef;--color-border:rgba(255,255,255,.09); }
+</style><script>
+let previous=-1;
+setInterval(async()=>{
+  const mode=Number(await (await fetch('/qa-legacy-mode')).text());
+  if(mode===previous)return;
+  previous=mode;
+  document.documentElement.classList.toggle('dark',mode===1 || mode===2);
+  if(mode===2){
+    chrome.webview.postMessage({kind:'malva-desktop',id:'legacy-becomes-modern',action:'get'});
+    chrome.webview.postMessage({kind:'malva-desktop',id:'modern-theme-test',action:'theme',
+      theme:{dark:true,background:'#131517',foreground:'#efeff1',border:'#26282a',hover:'#202123'}});
+  }
+},160);
+</script>;";
 
     [STAThread] static int Main(string[] args)
     {
@@ -99,6 +118,9 @@ internal static class DesktopIntegrationTest
                         if((request.Request.Headers["Cookie"]??"").IndexOf("qa=yes",StringComparison.Ordinal)<0){output.StatusCode=401;}
                         else if(mode==2){output.StatusCode=204;}
                         else {var image=mode==0?red:blue;output.ContentLength64=image.Length;output.OutputStream.Write(image,0,image.Length);}
+                    }else if(path=="/qa-legacy-mode"){
+                        var body=System.Text.Encoding.UTF8.GetBytes(legacyMode.ToString());
+                        output.ContentType="text/plain";output.ContentLength64=body.Length;output.OutputStream.Write(body,0,body.Length);
                     }else if(path=="/qa-bridge"){
                         using(var reader=new StreamReader(request.Request.InputStream))desktopResults.Enqueue(reader.ReadToEnd());
                         output.StatusCode=204;
@@ -116,7 +138,7 @@ internal static class DesktopIntegrationTest
                             Interlocked.Increment(ref seenGui);
                             output.AppendHeader("Set-Cookie","qa=yes; Path=/; HttpOnly; SameSite=Strict; Max-Age=1200");
                         }
-                        var bytes=System.Text.Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>OpenJarvis (fixture)</title><h1>Lyrael local QA</h1>"+(path=="/gui/"?BridgeHtml:""));
+                        var bytes=System.Text.Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>OpenJarvis (fixture)</title><h1>Lyrael local QA</h1>"+(path=="/gui/"?(legacy?LegacyHtml:BridgeHtml):""));
                         output.ContentLength64=bytes.Length;output.OutputStream.Write(bytes,0,bytes.Length);
                     }else{Interlocked.Increment(ref ignoredRequests);output.StatusCode=404;}
                 }
@@ -190,6 +212,54 @@ internal static class DesktopIntegrationTest
         return Task.FromResult(new DesktopResult{id=r.Id,ok=true,state=new DesktopState{
             server="http://127.0.0.1/fixture",status="online",version="0.1.5",
             startup=r.Value,localActions=false,activity=new[]{"fixture activity"}}});
+    }
+
+    static async Task TestLegacyTransition(Uri origin,string profile,WindowPlacement placement)
+    {
+        legacy=true;
+        var colors=new List<string>();
+        var requests=new List<string>();
+        var state=new DesktopState{server=origin.AbsoluteUri,status="online",version="0.1.5",startup=true,
+            localActions=false,activity=new[]{"isolated activity"}};
+        Func<DesktopRequest,Task<DesktopResult>> handler=request=>{
+            requests.Add(request.Id);
+            if(request.Palette!=null)colors.Add(request.Palette.Encode());
+            return Task.FromResult(new DesktopResult{id=request.Id,ok=true,state=request.Palette==null?state:null});
+        };
+        DesktopSettingsDialog fallback=null;
+        using(var compat=new LyraelChatWindow(origin,profile,_=>{},_=>{},placement,_=>{},500,
+            desktop:handler,recover:()=>{},showDesktopSettings:()=>{
+                fallback=new DesktopSettingsDialog(r=>{r.Id=r.Action;return handler(r);});fallback.Show();
+            }))
+        {
+            compat.Present();
+            await compat.Initialize();
+            await Require(()=>colors.Any(x=>x=="light|#ffffff|#09090b|#ebebeb|#e4e4e7"),"legacy web sampled its light CSS with alpha compositing");
+            var entry=(Button)compat.Controls.Find("DesktopCompatibilitySettings",true)[0];
+            if(!entry.Visible)throw new Exception("Legacy web lost its native fallback");
+            entry.PerformClick();
+            await Require(()=>fallback!=null &&
+                ((CheckBox)fallback.Controls.Find("StartWithWindows",true)[0]).Checked &&
+                ((TextBox)fallback.Controls.Find("DesktopActivity",true)[0]).Text.Contains("isolated activity"),
+                "native-only desktop fallback opened with actual controls and current state");
+            ((Button)fallback.Controls.Find("CheckForUpdate",true)[0]).PerformClick();
+            if(!requests.Contains("checkUpdate"))throw new Exception("Legacy fallback did not dispatch native updater");
+            fallback.Close();
+            legacyMode=1;
+            await Require(()=>colors.Any(x=>x.StartsWith("dark|#121214|#ededef|#27") && x.EndsWith("|#18181b")),
+                "legacy theme switched to dark in the same live document");
+            if(!entry.Visible)throw new Exception("A theme sample falsely hid the legacy controls");
+            legacyMode=2;
+            await Require(()=>!entry.Visible && colors.Any(x=>x.StartsWith("dark|#131517|#efeff1|")),
+                "real compatible handshake hid legacy controls and used explicit theme");
+            legacyMode=3;
+            var count=colors.Count;
+            await Task.Delay(700);
+            if(colors.Count!=count || entry.Visible)throw new Exception("Legacy sampler overrode modern palette or controls");
+            Console.WriteLine("Passed: stale legacy samples cannot overwrite a modern theme");
+            compat.ClosePermanently();
+        }
+        legacy=false;
     }
 
     static async Task Verify(Uri uri,string profile)
@@ -277,6 +347,7 @@ internal static class DesktopIntegrationTest
             await Require(()=>seenGui>attempts && !retry.Visible,"native retry opens /gui/ again");
             offline.ClosePermanently();
         }
+        await TestLegacyTransition(origin,profile,previous);
     }
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wparam,IntPtr lparam);
 }

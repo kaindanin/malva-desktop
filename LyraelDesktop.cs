@@ -20,6 +20,7 @@ internal sealed class LyraelDesktop : ApplicationContext
     readonly System.Windows.Forms.Timer pulse, openPoll;
     readonly EventWaitHandle openSignal,configureSignal;
     LyraelChatWindow chat;
+    DesktopSettingsDialog desktopSettings;
     static readonly string profileRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LyraelDesktop");
     readonly Queue<string> activity = new Queue<string>();
     Uri server;
@@ -87,7 +88,7 @@ internal sealed class LyraelDesktop : ApplicationContext
     async void CreateChat(){
         var next=new LyraelChatWindow(server,profileRoot,icon=>tray.Icon=icon,action=>LocalAction(action,this),
             setShortcutIcon: icon=>WindowsBrandIcon.Update(profileRoot,Application.ExecutablePath,icon),
-            desktop:HandleDesktop,recover:Configure);
+            desktop:HandleDesktop,recover:Configure,showDesktopSettings:OpenDesktopSettings);
         chat=next;
         await next.Initialize();
     }
@@ -96,6 +97,22 @@ internal sealed class LyraelDesktop : ApplicationContext
         try {if(chat==null)CreateChat();chat.Present();Record("Ventana de chat abierta.",false);}
         catch(Exception){MessageBox.Show("No pude abrir la ventana de Malva.", "Malva");}
     }
+    void OpenDesktopSettings()
+    {
+        if(disposed)return;
+        if(desktopSettings!=null && !desktopSettings.IsDisposed){desktopSettings.Activate();return;}
+        var dialog=new DesktopSettingsDialog(HandleDesktop);
+        desktopSettings=dialog;
+        dialog.FormClosed+=delegate{if(desktopSettings==dialog)desktopSettings=null;};
+        dialog.Show();
+    }
+
+    IWin32Window SettingsOwner()
+    {
+        if(desktopSettings!=null && !desktopSettings.IsDisposed && desktopSettings.Visible)return desktopSettings;
+        return chat!=null && chat.Visible?chat:null;
+    }
+
     internal async Task<DesktopResult> HandleDesktop(DesktopRequest request)
     {
         string error=null;
@@ -118,7 +135,7 @@ internal sealed class LyraelDesktop : ApplicationContext
                     if(updating || configuring || showingConsent){error="Ya hay una operación de escritorio en curso.";break;}
                     updating=true;
                     try{
-                        if(await LyraelUpdate.OfferAsync()){ExitThread();break;}
+                        if(await LyraelUpdate.OfferAsync(SettingsOwner())){ExitThread();break;}
                     }catch(System.Net.Http.HttpRequestException){
                         error="No se pudo conectar con GitHub. Comprueba tu conexión y vuelve a intentarlo.";
                     }catch(TaskCanceledException){
@@ -150,8 +167,7 @@ internal sealed class LyraelDesktop : ApplicationContext
     {
         showingConsent=true;
         try{
-            var owner=chat!=null && chat.Visible?chat:null;
-            return MessageBox.Show(owner,message,caption,MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+            return MessageBox.Show(SettingsOwner(),message,caption,MessageBoxButtons.YesNo,MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2)==DialogResult.Yes;
         }finally{showingConsent=false;}
     }
@@ -227,8 +243,7 @@ internal sealed class LyraelDesktop : ApplicationContext
             };
             form.Controls.AddRange(new Control[]{label,input,ok,cancel});
             var previous=chat;
-            var owner=previous!=null && previous.Visible?previous:null;
-            if(form.ShowDialog(owner)==DialogResult.OK){
+            if(form.ShowDialog(SettingsOwner())==DialogResult.OK){
                 bool wasVisible=previous!=null && previous.Visible;
                 if(previous!=null)previous.ClosePermanently();
                 WindowsBrandIcon.Update(profileRoot,Application.ExecutablePath,null);
@@ -288,6 +303,7 @@ internal sealed class LyraelDesktop : ApplicationContext
         disposed=true;
         openPoll.Stop();openPoll.Dispose();
         pulse.Stop();pulse.Dispose();
+        if(desktopSettings!=null)desktopSettings.Close();
         if(chat!=null)chat.ClosePermanently();
         tray.Visible=false;tray.Dispose();menu.Dispose();
         base.ExitThreadCore();

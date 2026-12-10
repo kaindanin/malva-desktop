@@ -25,7 +25,11 @@ internal sealed class LyraelChatWindow : Form
     readonly WebView2 web;
     readonly Label status;
     readonly TableLayoutPanel recovery;
-    readonly Button retry;
+    readonly Button retry,compatibilityButton;
+    readonly FlowLayoutPanel compatibilityBar;
+    readonly bool hasFallback;
+    string legacyThemeToken;
+    bool modernTheme;
     readonly Func<DesktopRequest,Task<DesktopResult>> desktop;
     int bridgeDocument;
     readonly Timer iconTimer;
@@ -37,10 +41,10 @@ internal sealed class LyraelChatWindow : Form
 
     internal LyraelChatWindow(Uri origin,string profileRoot,Action<Icon> onIcon,Action<string> onLocal,
                               WindowPlacement starting=null,Action<WindowPlacement> store=null,int pollingMs=30000,Action<Icon> setShortcutIcon=null,
-                              Func<DesktopRequest,Task<DesktopResult>> desktop=null,Action recover=null)
+                              Func<DesktopRequest,Task<DesktopResult>> desktop=null,Action recover=null,Action showDesktopSettings=null)
     {
         server=origin;this.profileRoot=profileRoot;setIcon=onIcon;runLocal=onLocal;savePlacement=store??(value=>value.Save());
-        this.setShortcutIcon=setShortcutIcon??(_=>{});this.desktop=desktop;
+        this.setShortcutIcon=setShortcutIcon??(_=>{});this.desktop=desktop;hasFallback=showDesktopSettings!=null;
         Text="Malva";
         Icon=SystemIcons.Application;
         StartPosition=FormStartPosition.Manual;
@@ -65,8 +69,21 @@ internal sealed class LyraelChatWindow : Form
         recoveryButtons.Controls.AddRange(new Control[]{retry,configuration});
         recovery.Controls.Add(status,0,0);
         recovery.Controls.Add(recoveryButtons,0,1);
-        Controls.Add(web);
-        Controls.Add(recovery);
+        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        compatibilityBar=new FlowLayoutPanel{Name="DesktopCompatibilityBar",Dock=DockStyle.Fill,AutoSize=true,
+            FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Visible=showDesktopSettings!=null};
+        compatibilityButton=new Button{Name="DesktopCompatibilitySettings",Text="Ajustes de escritorio",AutoSize=true,
+            Visible=showDesktopSettings!=null,Margin=new Padding(5,3,7,3)};
+        if(showDesktopSettings!=null)compatibilityButton.Click+=delegate{showDesktopSettings();};
+        compatibilityBar.Controls.Add(compatibilityButton);
+        shell.Controls.Add(compatibilityBar,0,0);
+        var body=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0)};
+        body.Controls.Add(web);
+        body.Controls.Add(recovery);
+        shell.Controls.Add(body,0,1);
+        Controls.Add(shell);
         Resize+=delegate{Remember();};
         Move+=delegate{Remember();};
         FormClosing+=delegate(object sender,FormClosingEventArgs e){
@@ -123,7 +140,10 @@ internal sealed class LyraelChatWindow : Form
                     ShowRecovery("No se pudo conectar al servidor de Malva.",true);return;
                 }
                 if(e.IsSuccess && wantChat && SameOrigin(web.Source)){recovery.Hide();web.Show();}
-                if(e.IsSuccess)await RefreshPortrait();
+                if(e.IsSuccess){
+                    if(wantChat)await BeginLegacyPalette();
+                    await RefreshPortrait();
+                }
             };
             core.WebMessageReceived+=OnPageMessage;
             initialized=true;
@@ -161,7 +181,11 @@ internal sealed class LyraelChatWindow : Form
 
     void OnNavigation(object sender,CoreWebView2NavigationStartingEventArgs e)
     {
-        if(SameOrigin(ParseUri(e.Uri))){unchecked{++bridgeDocument;}return;}
+        if(SameOrigin(ParseUri(e.Uri))){
+            unchecked{++bridgeDocument;}legacyThemeToken=null;modernTheme=false;
+            compatibilityBar.Visible=hasFallback;
+            return;
+        }
         e.Cancel=true;
         if(!e.IsUserInitiated || !SameOrigin(web.Source))return;
         if(LyraelDesktop.AppFor(e.Uri)!=null){runLocal(e.Uri);return;}
@@ -215,6 +239,7 @@ internal sealed class LyraelChatWindow : Form
             var request=DesktopRequest.Read(e.WebMessageAsJson);
             if(request!=null && DesktopPage(ParseUri(e.Source),"theme")){
                 int document=bridgeDocument;
+                bool legacyPalette=request.Action=="theme" && request.Id.StartsWith(LegacyWebPalette.Prefix,StringComparison.Ordinal);
                 // Wait for any queued SPA SourceChanged event, and leave the WebView2 callback before modal dialogs.
                 await Task.Yield();
                 if(permanent || bridgeDocument!=document)return;
@@ -222,6 +247,8 @@ internal sealed class LyraelChatWindow : Form
                     await Task.Delay(60); // The renderer can post just before SourceChanged after history.pushState.
                 if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
                 if(request.Action!="get" && request.Action!="theme" && !Visible)return;
+                if(legacyPalette && (request.Id!=legacyThemeToken || modernTheme))return;
+                if(request.Action=="theme" && !legacyPalette)modernTheme=true;
                 try{
                     var response=await desktop(request);
                     if(response==null || permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
@@ -229,7 +256,8 @@ internal sealed class LyraelChatWindow : Form
                         {"kind",response.kind},{"id",response.id},{"ok",response.ok}};
                     if(request.Action!="theme" && response.state!=null)result["state"]=response.state;
                     if(response.error!=null)result["error"]=response.error;
-                    web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(result));
+                    if(!legacyPalette)web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(result));
+                    if(request.Action=="get" && response.ok && response.state!=null)compatibilityBar.Hide();
                 }catch{}
                 return;
             }
@@ -237,9 +265,19 @@ internal sealed class LyraelChatWindow : Form
         OnPortrait(sender,e);
     }
 
+    async Task BeginLegacyPalette()
+    {
+        if(desktop==null || modernTheme || legacyThemeToken!=null || !DesktopPage(web.Source,"theme"))return;
+        var token=LegacyWebPalette.Prefix+Guid.NewGuid().ToString("N");
+        legacyThemeToken=token;
+        try{await web.CoreWebView2.ExecuteScriptAsync(LegacyWebPalette.Script(token));}
+        catch{}
+    }
+
     void ShowRecovery(string message,bool canRetry)
     {
         web.Hide();
+        compatibilityBar.Visible=hasFallback;
         status.Text=message;
         retry.Visible=canRetry;
         recovery.Show();
