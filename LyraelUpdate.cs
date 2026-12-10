@@ -53,20 +53,20 @@ internal static class LyraelUpdate
         if(json.Length>MaxMetadata) throw new InvalidDataException();
         var meta=new JavaScriptSerializer {MaxJsonLength=MaxMetadata,RecursionLimit=16}.Deserialize<Metadata>(json);
         if(meta==null || meta.draft!=false || meta.prerelease!=false || !TagPattern.IsMatch(meta.tag_name??""))
-            throw new InvalidDataException("La versi�n no es estable o no es v�lida.");
+            throw new InvalidDataException("La versión no es estable o no es válida.");
         var version=Version.Parse(meta.tag_name.Substring(1));
         if(version <= new Version(installed.Major,installed.Minor,installed.Build)) return null;
         AssetInfo asset=null;
         foreach(var candidate in meta.assets??new AssetInfo[0]){
             if(candidate==null || candidate.name!=Asset)continue;
-            if(asset!=null)throw new InvalidDataException("Hay m�s de un instalable.");
+            if(asset!=null)throw new InvalidDataException("Hay más de un instalable.");
             asset=candidate;
         }
         var expected="https://github.com/" + Repo + "/releases/download/" + meta.tag_name + "/" + Asset;
         if(asset==null || asset.state!="uploaded" || asset.browser_download_url!=expected ||
            asset.size<1024 || asset.size>MaxDownload || asset.digest==null ||
            !asset.digest.StartsWith("sha256:",StringComparison.Ordinal) || !HashPattern.IsMatch(asset.digest.Substring(7)))
-            throw new InvalidDataException("GitHub no ofrece un instalable verificable para esta versi�n.");
+            throw new InvalidDataException("GitHub no ofrece un instalable verificable para esta versión.");
         return new Release {Version=version,Hash=asset.digest.Substring(7),Download=new Uri(expected),Length=asset.size};
     }
 
@@ -96,9 +96,9 @@ internal static class LyraelUpdate
             }
             if(response.IsSuccessStatusCode || (!asset && response.StatusCode==HttpStatusCode.NotFound))return response;
             response.Dispose();
-            throw new IOException("GitHub devolvi� HTTP "+status+".");
+            throw new IOException("GitHub devolvió HTTP "+status+".");
         }
-        throw new IOException("GitHub devolvi� una redirecci�n no prevista.");
+        throw new IOException("GitHub devolvió una redirección no prevista.");
     }
 
     static string Hash(string path)
@@ -117,14 +117,14 @@ internal static class LyraelUpdate
             Release update;
             using(var meta=await Fetch(client,new Uri(Api),false)){
                 if(meta.StatusCode==HttpStatusCode.NotFound) {
-                    MessageBox.Show("No hay una versi�n estable publicada en GitHub.","Lyrael Desktop");
+                    MessageBox.Show("No hay una versión estable publicada en GitHub.","Lyrael Desktop");
                     return false;
                 }
                 update=Decode(await meta.Content.ReadAsStringAsync(),Installed);
             }
-            if(update==null){MessageBox.Show("Ya tienes la �ltima versi�n estable ("+Installed.ToString(3)+").","Lyrael Desktop");return false;}
-            if(MessageBox.Show("Est� disponible Lyrael Desktop "+update.Version+".\n\n"+
-                "Se descargar� desde GitHub y se reiniciar� solo esta aplicaci�n. �Instalar ahora?",
+            if(update==null){MessageBox.Show("Ya tienes la última versión estable ("+Installed.ToString(3)+").","Lyrael Desktop");return false;}
+            if(MessageBox.Show("Está disponible Lyrael Desktop "+update.Version+".\n\n"+
+                "Se descargará desde GitHub y se reiniciará solo esta aplicación. ¿Instalar ahora?",
                 "Actualizar Lyrael Desktop",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
             var target=Application.ExecutablePath;
@@ -138,17 +138,17 @@ internal static class LyraelUpdate
                     loader.MaxResponseContentBufferSize=MaxDownload;
                     using(var file=await Fetch(loader,update.Download,true)){
                         byte[] bytes=await file.Content.ReadAsByteArrayAsync();
-                        if(bytes.Length!=update.Length)throw new InvalidDataException("El tama�o no coincide con GitHub.");
+                        if(bytes.Length!=update.Length)throw new InvalidDataException("El tamaño no coincide con GitHub.");
                         File.WriteAllBytes(candidate,bytes);
                     }
                 }
                 if(Hash(candidate)!=update.Hash)throw new InvalidDataException("La huella SHA-256 no coincide con GitHub.");
                 var version=FileVersionInfo.GetVersionInfo(candidate);
                 if(version.FileMajorPart!=update.Version.Major || version.FileMinorPart!=update.Version.Minor ||
-                   version.FileBuildPart!=update.Version.Build)throw new InvalidDataException("La versi�n del ejecutable no coincide.");
+                   version.FileBuildPart!=update.Version.Build)throw new InvalidDataException("La versión del ejecutable no coincide.");
                 using(var smoke=Run(candidate,"--self-test")){
                     if(!await Task.Run(()=>smoke.WaitForExit(7000)) || smoke.ExitCode!=0)
-                        throw new InvalidDataException("El ejecutable descargado no pas� la comprobaci�n de inicio.");
+                        throw new InvalidDataException("El ejecutable descargado no pasó la comprobación de inicio.");
                 }
                 string helper=Path.Combine(stage,"apply.exe");
                 File.Copy(target,helper);
@@ -209,7 +209,7 @@ internal static class LyraelUpdate
             } else {
                 try{using(var restarted=Run(target,"--tray")){}}catch(Exception){}
             }
-            MessageBox.Show("No se pudo completar la actualizaci�n. Si Lyrael no vuelve a abrirse, vuelve a iniciarla desde el acceso habitual.","Lyrael Desktop");
+            MessageBox.Show("No se pudo completar la actualización. Si Lyrael no vuelve a abrirse, vuelve a iniciarla desde el acceso habitual.","Lyrael Desktop");
             return 1;
         }
     }

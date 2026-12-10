@@ -22,7 +22,7 @@ try {
     & $compiler /nologo /target:winexe /codepage:65001 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/out:$exe" (Join-Path $PSScriptRoot 'LyraelDesktop.cs') (Join-Path $PSScriptRoot 'LyraelUpdate.cs') $tmp
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar Lyrael Desktop.' }
     $test = Start-Process -FilePath $exe -ArgumentList '--self-test' -WindowStyle Hidden -PassThru -Wait
-    if ($test.ExitCode -ne 0) { throw 'Lyrael Desktop no super� su comprobaci�n de inicio.' }
+    if ($test.ExitCode -ne 0) { throw 'Lyrael Desktop no superó su comprobación de inicio.' }
 } finally {
     if (Test-Path -LiteralPath $tmp -PathType Leaf) { Remove-Item -LiteralPath $tmp }
 }

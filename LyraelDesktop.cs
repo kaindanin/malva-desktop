@@ -54,8 +54,8 @@ internal sealed class LyraelDesktop : ApplicationContext
         server=Server();
         var menu=new ContextMenuStrip();
         menu.Items.Add("Abrir Lyrael",null,delegate {Open();});
-        menu.Items.Add("Cambiar servidor.",null,delegate {Configure();});
-        var updateMenu=new ToolStripMenuItem("Comprobar actualizaciones.");
+        menu.Items.Add("Cambiar servidor…",null,delegate {Configure();});
+        var updateMenu=new ToolStripMenuItem("Comprobar actualizaciones…");
         updateMenu.Click+=async delegate {
             updateMenu.Enabled=false;
             try { if(await LyraelUpdate.OfferAsync()) ExitThread(); }
@@ -63,10 +63,10 @@ internal sealed class LyraelDesktop : ApplicationContext
             finally { if(!updateMenu.IsDisposed)updateMenu.Enabled=true; }
         };
         menu.Items.Add(updateMenu);
-        state=new ToolStripMenuItem("Comprobando conexi�n."){Enabled=false};
+        state=new ToolStripMenuItem("Comprobando conexión…"){Enabled=false};
         menu.Items.Add(state);
         menu.Items.Add("Actividad de este equipo",null,delegate{
-            MessageBox.Show(activity.Count==0?"No hay actividad todav�a.":String.Join(Environment.NewLine,activity.ToArray()),
+            MessageBox.Show(activity.Count==0?"No hay actividad todavía.":String.Join(Environment.NewLine,activity.ToArray()),
                             "Lyrael",MessageBoxButtons.OK,MessageBoxIcon.Information);
         });
         autorun=new ToolStripMenuItem("Abrir la bandeja al iniciar Windows"){Checked=IsAutorun(),CheckOnClick=true};
@@ -74,7 +74,7 @@ internal sealed class LyraelDesktop : ApplicationContext
         menu.Items.Add(autorun);
         local=new ToolStripMenuItem("Permitir acciones locales"){Checked=ActionsOn(),CheckOnClick=true};
         local.Click+=delegate {
-            if(local.Checked && MessageBox.Show("Lyrael solo podr� abrir la Calculadora o el Bloc de notas y preguntar� antes de abrirlos. �Activar?",
+            if(local.Checked && MessageBox.Show("Lyrael solo podrá abrir la Calculadora o el Bloc de notas y preguntará antes de abrirlos. ¿Activar?",
                 "Acciones locales de Lyrael",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
                 local.Checked=false;
             using(var key=Registry.CurrentUser.CreateSubKey(Settings)) key.SetValue("LocalActions",local.Checked ? 1 : 0);
@@ -109,11 +109,11 @@ internal sealed class LyraelDesktop : ApplicationContext
         string app=AppFor(intent);
         if(app==null) return false;
         if(!ActionsOn()){
-            MessageBox.Show("Activa �Permitir acciones locales� desde el icono de Lyrael en este equipo.", "Lyrael");
+            MessageBox.Show("Activa «Permitir acciones locales» desde el icono de Lyrael en este equipo.", "Lyrael");
             return false;
         }
         string label=app=="notepad.exe"?"Bloc de notas":"Calculadora";
-        if(MessageBox.Show("�Abrir " + label + " en este equipo?", "Confirmaci�n local de Lyrael",
+        if(MessageBox.Show("¿Abrir " + label + " en este equipo?", "Confirmación local de Lyrael",
             MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return false;
         try {
             string executable=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),app);
@@ -128,7 +128,7 @@ internal sealed class LyraelDesktop : ApplicationContext
         using(var form=new Form{Text="Servidor de Lyrael",ClientSize=new Size(500,125),
                    StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
                    MaximizeBox=false,MinimizeBox=false}){
-            var label=new Label{Text="Direcci�n completa de tu web de Lyrael (termina en /gui/):",
+            var label=new Label{Text="Dirección completa de tu web de Lyrael (termina en /gui/):",
                                 Location=new Point(12,12),AutoSize=true};
             var input=new TextBox{Text=server.AbsoluteUri,Location=new Point(12,40),Width=475};
             var ok=new Button{Text="Guardar",Location=new Point(321,78)};
@@ -138,7 +138,7 @@ internal sealed class LyraelDesktop : ApplicationContext
             ok.Click+=delegate{
                 string value=input.Text.Trim();
                 if(!SafeOrigin(value)){
-                    MessageBox.Show(form,"Usa HTTPS con tu direcci�n de Tailscale (.ts.net) o http://127.0.0.1:8001/gui/ en el servidor.","Lyrael Desktop");
+                    MessageBox.Show(form,"Usa HTTPS con tu dirección de Tailscale (.ts.net) o http://127.0.0.1:8001/gui/ en el servidor.","Lyrael Desktop");
                     return;
                 }
                 using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue("Url",new Uri(value).AbsoluteUri);
