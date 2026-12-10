@@ -206,10 +206,24 @@ internal sealed class LyraelDesktop : ApplicationContext
             return result;
         }
         if(decision==MemoryVoteDecision.Show){
+            if(!ChatNotice.InteractiveDesktop())return result;
+            if(chatPopup!=null)chatPopup.Close();
+            ChatNoticePopup shown=null;
+            string message=MemoryVoteNotice.Message(request.Revision);
             try{
-                tray.ShowBalloonTip(5000,MemoryVoteNotice.Title,MemoryVoteNotice.Body,ToolTipIcon.Info);
-                voteBalloon=now;
-            }catch(InvalidOperationException){return result;}
+                shown=new ChatNoticePopup(chat==null?null:chat.NoticePortrait(),"M",menu.Palette,
+                    ()=>Open(true),MemoryVoteNotice.Title,null,message);
+                shown.FormClosed+=delegate{if(chatPopup==shown)chatPopup=null;};
+                chatPopup=shown;
+                shown.Present();
+            }catch(Exception){
+                if(shown!=null)shown.Dispose();
+                chatPopup=null;
+                try{
+                    tray.ShowBalloonTip(5000,MemoryVoteNotice.Title,message,ToolTipIcon.Info);
+                    voteBalloon=now;
+                }catch(InvalidOperationException){return result;}
+            }
             memoryVotes.Shown(request.Revision,now);
             // The on-screen message is fixed and only one opaque value survives a restart.
             try{
@@ -239,7 +253,7 @@ internal sealed class LyraelDesktop : ApplicationContext
         if(chatPopup!=null)chatPopup.Close();
         ChatNoticePopup shown=null;
         try{
-            shown=new ChatNoticePopup(request.Avatar,request.Initials,menu.Palette,()=>Open());
+            shown=new ChatNoticePopup(request.Avatar,request.Initials,menu.Palette,()=>Open(),request.ChatTitle,request.Sender,request.Preview);
             shown.FormClosed+=delegate{if(chatPopup==shown)chatPopup=null;};
             chatPopup=shown;
             shown.Present();

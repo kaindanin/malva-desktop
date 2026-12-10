@@ -340,6 +340,8 @@ internal sealed class LyraelChatWindow : Form
         } catch(Exception){}
     }
 
+    internal byte[] NoticePortrait(){return portraitBytes;}
+
     void ApplyIcon(Icon updated,byte[] bytes)
     {
         var old=portrait;

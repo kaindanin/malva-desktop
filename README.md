@@ -20,7 +20,7 @@ Si el servidor aún no admite los ajustes en la web, busca **Ajustes de escritor
 
 Con una sesión iniciada y el chat de Malva cargado, el servidor compatible puede avisarte en la bandeja de Windows de una votación de recuerdos pendiente, incluso con la ventana oculta. El aviso no incluye el texto del recuerdo, cuentas ni otros datos de la conversación. Al pulsarlo se abre **Relación con Malva** en la propia aplicación. Windows puede silenciar estos avisos según sus ajustes de notificaciones.
 
-Para los mensajes nuevos, la app compatible muestra un aviso discreto con el retrato o las iniciales del remitente sin enseñar el texto. No lo muestra si tienes esa misma conversación abierta en la ventana activa. Pulsarlo enfoca Malva. El retrato solo se usa en la ventana temporal del escritorio, no se guarda en disco ni se añade al Centro de notificaciones.
+Para los mensajes nuevos, la app compatible puede mostrar el nombre del chat, quién escribe, su retrato o iniciales y el inicio del mensaje. La vista previa se muestra solo en el escritorio desbloqueado y no queda en el Centro de notificaciones. Los avisos de votación muestran el retrato de Malva y una frase genérica, nunca el contenido del recuerdo. No lo muestra si tienes esa misma conversación abierta en la ventana activa. Pulsarlo enfoca Malva. El retrato solo se usa en la ventana temporal del escritorio, no se guarda en disco ni se añade al Centro de notificaciones.
 
 ## Ventana y retrato
 

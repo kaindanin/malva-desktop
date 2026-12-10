@@ -18,12 +18,19 @@ internal static class ChatNotice
     internal const string Title="Malva";
     internal const string Body="Tienes un mensaje nuevo.";
     internal const int MaxAvatarBytes=16*1024;
-    internal const int MaxBridgeJson=(MaxAvatarBytes+2)/3*4+1024;
+    internal const int MaxBridgeJson=(MaxAvatarBytes+2)/3*4+3072;
     static readonly byte[] PngSignature={137,80,78,71,13,10,26,10};
     static readonly Regex InitialsPattern=new Regex(@"\A[\p{L}\p{Nd}]{1,3}\z",RegexOptions.CultureInvariant);
     static readonly Regex Base64Pattern=new Regex(@"\A[A-Za-z0-9+/]+={0,2}\z",RegexOptions.CultureInvariant);
 
     internal static bool ValidInitials(string initials){return initials!=null && InitialsPattern.IsMatch(initials);}
+    internal static bool ValidText(string text,int limit)
+    {
+        if(String.IsNullOrWhiteSpace(text) || text.Length>limit)return false;
+        foreach(char c in text)if(Char.IsControl(c) || c=='\u2028' || c=='\u2029' ||
+            (c>='\u202a' && c<='\u202e') || (c>='\u2066' && c<='\u2069'))return false;
+        return true;
+    }
 
     internal static bool ReadAvatar(string image,out byte[] bytes)
     {
@@ -127,6 +134,10 @@ internal static class ChatNotice
            DesktopRequest.Read(exact.Replace(",\"current\":true","")+"}")!=null)return false;
         // A 1x1 PNG of an opaque synthetic pixel, without external assets.
         const string pixel="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        var notice=DesktopRequest.Read(exact+",\"preview\":{\"chat\":\"Grupo de ensayo\",\"sender\":\"Cuenta de ensayo\",\"text\":\"Texto de prueba\"}}");
+        if(notice==null || notice.ChatTitle!="Grupo de ensayo" || notice.Sender!="Cuenta de ensayo" ||
+           notice.Preview!="Texto de prueba" || ValidText("uno\ntres",170) || ValidText(new string('x',171),170) ||
+           ValidText("xx\u202e",170))return false;
         var avatar=DesktopRequest.Read(exact+",\"avatar\":\""+pixel+"\"}");
         if(avatar==null || avatar.Avatar==null)return false;
         using(var picture=Decode(avatar.Avatar))
@@ -156,20 +167,23 @@ internal sealed class ChatNoticePopup : Form
     readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
     readonly TrayPalette palette;
     readonly Bitmap avatar;
-    readonly string initials;
+    readonly string initials,heading,speaker,text;
     readonly Action open;
     bool layered=true;
 
-    internal ChatNoticePopup(byte[] png,string letters,TrayPalette palette,Action open)
+    internal ChatNoticePopup(byte[] png,string letters,TrayPalette palette,Action open,
+                             string heading=null,string speaker=null,string text=null)
     {
         this.palette=palette;avatar=ChatNotice.Decode(png);initials=letters;this.open=open;
+        this.heading=heading??ChatNotice.Title;this.speaker=speaker;this.text=text??ChatNotice.Body;
         FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         ShowInTaskbar=false;Cursor=Cursors.Hand;BackColor=palette.Background;
-        AccessibleName=ChatNotice.Title+" · "+ChatNotice.Body;
+        AccessibleName=this.heading+(speaker==null?"":" · "+speaker);
+        AccessibleDescription=this.text;
         SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);
         expiry=new Timer{Interval=250};
         expiry.Tick+=delegate{
-            if(clock.Elapsed>=TimeSpan.FromSeconds(6) || !ChatNotice.InteractiveDesktop())Close();
+            if(clock.Elapsed>=TimeSpan.FromSeconds(speaker==null?7:9) || !ChatNotice.InteractiveDesktop())Close();
         };
     }
 
@@ -183,8 +197,8 @@ internal sealed class ChatNoticePopup : Form
     {
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         int margin=LogicalToDeviceUnits(16);
-        Width=Math.Min(LogicalToDeviceUnits(320),area.Width-2*margin);
-        Height=LogicalToDeviceUnits(78);
+        Width=Math.Min(LogicalToDeviceUnits(382),area.Width-2*margin);
+        Height=LogicalToDeviceUnits(speaker==null?86:107);
         Location=new Point(area.Right-Width-margin,area.Bottom-Height-margin);
         IntPtr window=Handle;
         const uint NoActivation=0x10, ShowWindow=0x40;
@@ -254,14 +268,18 @@ internal sealed class ChatNoticePopup : Form
                 using(var center=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center})
                     g.DrawString(initials??"M",font,color,spot,center);
             }
-            int text=spot.Right+LogicalToDeviceUnits(12), top=LogicalToDeviceUnits(15);
+            int x=spot.Right+LogicalToDeviceUnits(12), top=LogicalToDeviceUnits(12);
             using(var color=new SolidBrush(palette.Foreground))
             using(var basis=SystemFonts.MessageBoxFont)
             using(var title=new Font(basis.FontFamily,LogicalToDeviceUnits(14),FontStyle.Bold,GraphicsUnit.Pixel))
             using(var body=new Font(basis.FontFamily,LogicalToDeviceUnits(13),FontStyle.Regular,GraphicsUnit.Pixel))
-            using(var format=new StringFormat{Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap}){
-                g.DrawString(ChatNotice.Title,title,color,new RectangleF(text,top,Width-text-left,LogicalToDeviceUnits(22)),format);
-                g.DrawString(ChatNotice.Body,body,color,new RectangleF(text,top+LogicalToDeviceUnits(23),Width-text-left,LogicalToDeviceUnits(24)),format);
+            using(var format=new StringFormat{Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap})
+            using(var lines=new StringFormat{Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.LineLimit}){
+                int width=Width-x-left;
+                g.DrawString(heading,title,color,new RectangleF(x,top,width,LogicalToDeviceUnits(21)),format);
+                if(speaker!=null)
+                    g.DrawString(speaker,body,color,new RectangleF(x,top+LogicalToDeviceUnits(20),width,LogicalToDeviceUnits(19)),format);
+                g.DrawString(text,body,color,new RectangleF(x,top+LogicalToDeviceUnits(speaker==null?23:42),width,LogicalToDeviceUnits(42)),lines);
             }
         }
         return result;

@@ -8,7 +8,7 @@ internal sealed class DesktopRequest
 {
     internal string Id, Action, Revision;
     internal bool Value, CurrentChat;
-    internal string Initials;
+    internal string Initials, ChatTitle, Sender, Preview;
     internal byte[] Avatar;
     internal TrayPalette Palette;
 
@@ -53,8 +53,8 @@ internal sealed class DesktopRequest
 
     static DesktopRequest ReadChatNotice(Dictionary<string,object> fields,DesktopRequest result)
     {
-        if(fields.Count<5 || fields.Count>7)return null;
-        object revision, current, avatar, initials;
+        if(fields.Count<5 || fields.Count>8)return null;
+        object revision, current, avatar, initials, preview;
         if(!fields.TryGetValue("revision",out revision) || !MemoryVoteNotice.ValidRevision(revision as string) ||
            !fields.TryGetValue("current",out current) || !(current is bool))return null;
         int expected=5;
@@ -66,6 +66,16 @@ internal sealed class DesktopRequest
             expected++;
             if(!ChatNotice.ValidInitials(initials as string))return null;
             result.Initials=(string)initials;
+        }
+        if(fields.TryGetValue("preview",out preview)){
+            expected++;
+            var details=preview as Dictionary<string,object>;
+            object title,sender,text;
+            if(details==null || details.Count!=3 || !details.TryGetValue("chat",out title) ||
+               !details.TryGetValue("sender",out sender) || !details.TryGetValue("text",out text) ||
+               !ChatNotice.ValidText(title as string,80) || !ChatNotice.ValidText(sender as string,60) ||
+               !ChatNotice.ValidText(text as string,170))return null;
+            result.ChatTitle=(string)title;result.Sender=(string)sender;result.Preview=(string)text;
         }
         if(fields.Count!=expected)return null;
         result.Revision=(string)revision;
@@ -94,6 +104,13 @@ internal sealed class MemoryVoteNotice
     internal const string RateLimitError="memory-vote-rate-limited";
     internal const string Title="Malva";
     internal const string Body="Hay una votación de recuerdos pendiente. Pulsa para revisarla.";
+    static readonly string[] Phrases={
+        "Tengo una votación pendiente para ti. ¿La revisamos?",
+        "Hay un recuerdo compartido por revisar. Te llevo a la votación.",
+        "Cuando puedas, echa un vistazo: queda una votación de recuerdos pendiente."
+    };
+    internal static string Message(string revision)
+    {return ValidRevision(revision)?Phrases[Convert.ToInt32(revision.Substring(0,2),16)%Phrases.Length]:Body;}
     static readonly Regex RevisionPattern=new Regex(@"\A[0-9a-f]{64}\z",RegexOptions.CultureInvariant);
     readonly TimeSpan quietPeriod;
     readonly HashSet<string> shown=new HashSet<string>(StringComparer.Ordinal);

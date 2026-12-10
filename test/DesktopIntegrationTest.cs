@@ -470,7 +470,11 @@ setInterval(async()=>{
         const string pixel="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
         byte[] png;
         if(!ChatNotice.ReadAvatar(pixel,out png))throw new Exception("Synthetic portrait rejected");
-        using(var popup=new ChatNoticePopup(png,"Q",TrayPalette.Default(true),()=>++clicked)){
+        using(var popup=new ChatNoticePopup(png,"Q",TrayPalette.Default(true),()=>++clicked,
+                                            "Grupo de ensayo","Cuenta de ensayo","Mensaje de ensayo visible en dos líneas.")){
+            if(popup.AccessibleName!="Grupo de ensayo · Cuenta de ensayo" ||
+               popup.AccessibleDescription!="Mensaje de ensayo visible en dos líneas.")
+                throw new Exception("Rich chat notice exposes the intended heading, sender and text");
             popup.Present();
             if(!IsWindowVisible(popup.Handle) || popup.Handle==GetForegroundWindow())
                 throw new Exception("A chat notice tried to steal focus");
@@ -484,7 +488,17 @@ setInterval(async()=>{
             SendMessage(popup.Handle,0x0202,IntPtr.Zero,inside);
             if(clicked!=1 || (!popup.IsDisposed && IsWindowVisible(popup.Handle)))throw new Exception("Chat notice click did not dismiss and open");
         }
-        Console.WriteLine("Passed: native chat notice with synthetic portrait and transparent corners did not steal focus; click opened Malva");
+        var phrase=MemoryVoteNotice.Message(new string('1',64));
+        if(phrase==MemoryVoteNotice.Body || phrase==MemoryVoteNotice.Message(new string('2',64)))
+            throw new Exception("Vote reminder did not use varied, generic phrases");
+        using(var vote=new ChatNoticePopup(png,"M",TrayPalette.Default(true),()=>++clicked,"Malva",null,phrase)){
+            if(vote.AccessibleName!="Malva" || vote.AccessibleDescription!=phrase)
+                throw new Exception("Vote notice does not expose generic copy from Malva");
+            vote.Present();
+            if(IsWindowVisible(vote.Handle)==false || vote.Handle==GetForegroundWindow())
+                throw new Exception("Vote notice should present without focus");
+        }
+        Console.WriteLine("Passed: private desktop cards show chat context or generic vote copy, keep their portrait and do not steal focus");
     }
 
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
