@@ -113,8 +113,14 @@ internal sealed class LyraelDesktop : ApplicationContext
         return chat!=null && chat.Visible?chat:null;
     }
 
+    static string DesktopVersion(){return typeof(LyraelDesktop).Assembly.GetName().Version.ToString(3);}
+
+    internal static DesktopResult ReadUpdateStatus(string id)
+    {return new DesktopResult{id=id,ok=true,version=DesktopVersion()};}
+
     internal async Task<DesktopResult> HandleDesktop(DesktopRequest request)
     {
+        if(request.Action=="getUpdateStatus")return ReadUpdateStatus(request.Id);
         string error=null;
         try{
             switch(request.Action){
@@ -175,7 +181,7 @@ internal sealed class LyraelDesktop : ApplicationContext
     DesktopState State()
     {
         return new DesktopState{server=server.AbsoluteUri,status=lastHealth.HasValue?(lastHealth.Value?"online":"offline"):"checking",
-            version=typeof(LyraelDesktop).Assembly.GetName().Version.ToString(3),startup=IsAutorun(),localActions=ActionsOn(),activity=activity.ToArray()};
+            version=DesktopVersion(),startup=IsAutorun(),localActions=ActionsOn(),activity=activity.ToArray()};
     }
 
     internal static string AppFor(string intent){

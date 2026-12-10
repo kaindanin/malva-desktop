@@ -31,6 +31,7 @@ internal static class DesktopIntegrationTest
        history.pushState(null,'','/gui/account/?desktop=1');
        send('account-theme','theme',palette(true,'#151719','#edefee','#26282a','#202325'));
        send('reject-account-get','get');
+       send('reject-account-update-status','getUpdateStatus');
        setTimeout(()=>{
        history.pushState(null,'','/gui/settings/?desktop=1');
        send('get-1','get');
@@ -45,6 +46,7 @@ internal static class DesktopIntegrationTest
        send('reject-executable','checkUpdate',{executable:'calc.exe'});
        send('reject-bool','setStartup',{value:'true'});
        send('reject-additional','get',{extra:true});
+       send('reject-update-status-extra','getUpdateStatus',{url:'https://example.net/'});
        send('reject-theme','theme',palette(false,'url(file://test)','#121417','#e2e3e4','#f4f6f7'));
        send('reject-large','get',{extra:'x'.repeat(2048)});
        send('invalid id','get');
@@ -57,18 +59,26 @@ internal static class DesktopIntegrationTest
 :root.dark { color-scheme:dark; --color-surface:#121214;--color-bg-secondary:#121214;--color-bg-tertiary:#18181b;--color-text:#ededef;--color-border:rgba(255,255,255,.09); }
 </style><script>
 let previous=-1;
+chrome.webview.addEventListener('message',e=>{
+  if(e.data.kind==='malva-desktop-result') fetch('/qa-bridge',{method:'POST',body:JSON.stringify(e.data)});
+});
 setInterval(async()=>{
   const mode=Number(await (await fetch('/qa-legacy-mode')).text());
   if(mode===previous)return;
   previous=mode;
-  document.documentElement.classList.toggle('dark',mode===1 || mode===2);
+  document.documentElement.classList.toggle('dark',mode>0 && mode<4);
+
   if(mode===2){
+    chrome.webview.postMessage({kind:'malva-desktop',id:'partial-version-test',action:'getUpdateStatus'});
+    chrome.webview.postMessage({kind:'malva-desktop',id:'partial-check-test',action:'checkUpdate'});
+  }
+  if(mode===3){
     chrome.webview.postMessage({kind:'malva-desktop',id:'legacy-becomes-modern',action:'get'});
     chrome.webview.postMessage({kind:'malva-desktop',id:'modern-theme-test',action:'theme',
       theme:{dark:true,background:'#131517',foreground:'#efeff1',border:'#26282a',hover:'#202123'}});
   }
 },160);
-</script>;";
+</script>";
 
     [STAThread] static int Main(string[] args)
     {
@@ -224,6 +234,7 @@ setInterval(async()=>{
         Func<DesktopRequest,Task<DesktopResult>> handler=request=>{
             requests.Add(request.Id);
             if(request.Palette!=null)colors.Add(request.Palette.Encode());
+            if(request.Action=="getUpdateStatus")return Task.FromResult(LyraelDesktop.ReadUpdateStatus(request.Id));
             return Task.FromResult(new DesktopResult{id=request.Id,ok=true,state=request.Palette==null?state:null});
         };
         DesktopSettingsDialog fallback=null;
@@ -250,9 +261,15 @@ setInterval(async()=>{
                 "legacy theme switched to dark in the same live document");
             if(!entry.Visible)throw new Exception("A theme sample falsely hid the legacy controls");
             legacyMode=2;
+            var installed=typeof(LyraelDesktop).Assembly.GetName().Version.ToString(3);
+            await Require(()=>desktopResults.Any(x=>x.Contains("partial-version-test") && x.Contains("\"version\":\""+installed+"\"") && !x.Contains("state")) &&
+                requests.Contains("partial-check-test"),"partial web read only the installed version and dispatched its update check");
+            if(!entry.Visible)throw new Exception("Partial updater hid the native settings fallback");
+            Console.WriteLine("Passed: updater-only frontend keeps native settings");
+            legacyMode=3;
             await Require(()=>!entry.Visible && colors.Any(x=>x.StartsWith("dark|#131517|#efeff1|")),
                 "real compatible handshake hid legacy controls and used explicit theme");
-            legacyMode=3;
+            legacyMode=4;
             var count=colors.Count;
             await Task.Delay(700);
             if(colors.Count!=count || entry.Visible)throw new Exception("Legacy sampler overrode modern palette or controls");

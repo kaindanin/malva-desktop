@@ -246,7 +246,7 @@ internal sealed class LyraelChatWindow : Form
                 if(!DesktopPage(web.Source,request.Action) && DesktopPage(web.Source,"theme"))
                     await Task.Delay(60); // The renderer can post just before SourceChanged after history.pushState.
                 if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
-                if(request.Action!="get" && request.Action!="theme" && !Visible)return;
+                if(request.Action!="get" && request.Action!="getUpdateStatus" && request.Action!="theme" && !Visible)return;
                 if(legacyPalette && (request.Id!=legacyThemeToken || modernTheme))return;
                 if(request.Action=="theme" && !legacyPalette)modernTheme=true;
                 try{
@@ -254,7 +254,8 @@ internal sealed class LyraelChatWindow : Form
                     if(response==null || permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
                     var result=new System.Collections.Generic.Dictionary<string,object>{
                         {"kind",response.kind},{"id",response.id},{"ok",response.ok}};
-                    if(request.Action!="theme" && response.state!=null)result["state"]=response.state;
+                    if(request.Action=="getUpdateStatus" && response.version!=null)result["version"]=response.version;
+                    if(request.Action!="theme" && request.Action!="getUpdateStatus" && response.state!=null)result["state"]=response.state;
                     if(response.error!=null)result["error"]=response.error;
                     if(!legacyPalette)web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(result));
                     if(request.Action=="get" && response.ok && response.state!=null)compatibilityBar.Hide();

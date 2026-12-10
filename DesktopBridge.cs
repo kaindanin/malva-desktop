@@ -22,7 +22,7 @@ internal sealed class DesktopRequest
                !Regex.IsMatch((string)id,@"\A[A-Za-z0-9_-]{1,64}\z",RegexOptions.CultureInvariant) ||
                !fields.TryGetValue("action",out action) || !(action is string))return null;
             var result=new DesktopRequest{Id=(string)id,Action=(string)action};
-            if(result.Action=="get" || result.Action=="configure" || result.Action=="checkUpdate")
+            if(result.Action=="get" || result.Action=="getUpdateStatus" || result.Action=="configure" || result.Action=="checkUpdate")
                 return fields.Count==3?result:null;
             if(fields.Count!=4)return null;
             object payload;
@@ -72,6 +72,7 @@ internal sealed class DesktopResult
     public string id{get;set;}
     public bool ok{get;set;}
     public DesktopState state{get;set;}
+    public string version{get;set;}
     public string error{get;set;}
 }
 
