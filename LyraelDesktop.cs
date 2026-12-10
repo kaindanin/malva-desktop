@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -15,15 +16,17 @@ internal sealed class LyraelDesktop : ApplicationContext
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string DefaultUrl = "http://127.0.0.1:8001/gui/";
     readonly NotifyIcon tray;
-    readonly ToolStripMenuItem state, autorun, local;
+    readonly DesktopTrayMenu menu;
     readonly System.Windows.Forms.Timer pulse, openPoll;
-    readonly EventWaitHandle openSignal;
+    readonly EventWaitHandle openSignal,configureSignal;
     LyraelChatWindow chat;
     static readonly string profileRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LyraelDesktop");
     readonly Queue<string> activity = new Queue<string>();
     Uri server;
     bool? lastHealth;
     int checking;
+    bool configuring,updating,showingConsent,disposed;
+    string savedPalette;
 
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
 
@@ -46,13 +49,16 @@ internal sealed class LyraelDesktop : ApplicationContext
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         if(args.Length==1 && AppFor(args[0])!=null) return LocalAction(args[0],null) ? 0 : 2;
-        if(args.Length!=0 && !(args.Length==1 && args[0]=="--tray")) return 2;
+        bool configure=args.Length==1 && args[0]=="--configure";
+        if(args.Length!=0 && !configure && !(args.Length==1 && args[0]=="--tray")) return 2;
         bool first;
         using(var mutex=new Mutex(true,@"Local\LyraelDesktop_" + Environment.UserName,out first)){
-            using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\LyraelDesktopOpen_"+Environment.UserName)){
-                if(!first){if(args.Length==0)signal.Set();return 0;}
-                using(var app=new LyraelDesktop(signal)){
+            using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\LyraelDesktopOpen_"+Environment.UserName))
+            using(var settingsSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\LyraelDesktopConfigure_"+Environment.UserName)){
+                if(!first){if(configure)settingsSignal.Set();else if(args.Length==0)signal.Set();return 0;}
+                using(var app=new LyraelDesktop(signal,settingsSignal)){
                     if(args.Length==0)app.Open();
+                    if(configure)app.Configure();
                     Application.Run(app);
                 }
             }
@@ -60,54 +66,19 @@ internal sealed class LyraelDesktop : ApplicationContext
         return 0;
     }
 
-    public LyraelDesktop(EventWaitHandle signal){
-        openSignal=signal;
+    public LyraelDesktop(EventWaitHandle signal,EventWaitHandle settingsSignal){
+        openSignal=signal;configureSignal=settingsSignal;
         server=Server();
-        var menu=new ContextMenuStrip();
-        menu.Items.Add("Abrir Malva",null,delegate {Open();});
-        menu.Items.Add("Cambiar servidor…",null,delegate {Configure();});
-        var updateMenu=new ToolStripMenuItem("Comprobar actualizaciones…");
-        updateMenu.Click+=async delegate {
-            updateMenu.Enabled=false;
-            try { if(await LyraelUpdate.OfferAsync()) ExitThread(); }
-            catch(System.Net.Http.HttpRequestException) {
-                MessageBox.Show("No se pudo conectar con GitHub. Comprueba tu conexión y vuelve a intentarlo.","Malva");
-            }
-            catch(System.Threading.Tasks.TaskCanceledException) {
-                MessageBox.Show("GitHub no respondió a tiempo. Prueba de nuevo en un momento.","Malva");
-            }
-            catch(Exception e) {MessageBox.Show("No se pudo actualizar: "+e.Message,"Malva");}
-            finally { if(!updateMenu.IsDisposed)updateMenu.Enabled=true; }
-        };
-        menu.Items.Add(updateMenu);
-        state=new ToolStripMenuItem("Comprobando conexión…"){Enabled=false};
-        menu.Items.Add(state);
-        menu.Items.Add("Actividad de este equipo",null,delegate{
-            MessageBox.Show(activity.Count==0?"No hay actividad todavía.":String.Join(Environment.NewLine,activity.ToArray()),
-                            "Malva",MessageBoxButtons.OK,MessageBoxIcon.Information);
-        });
-        autorun=new ToolStripMenuItem("Abrir la bandeja al iniciar Windows"){Checked=IsAutorun(),CheckOnClick=true};
-        autorun.Click+=delegate {SetAutorun(autorun.Checked);};
-        menu.Items.Add(autorun);
-        local=new ToolStripMenuItem("Permitir acciones locales"){Checked=ActionsOn(),CheckOnClick=true};
-        local.Click+=delegate {
-            if(local.Checked && MessageBox.Show("Malva solo podrá abrir la Calculadora o el Bloc de notas y preguntará antes de abrirlos. ¿Activar?",
-                "Acciones locales de Malva",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
-                local.Checked=false;
-            using(var key=Registry.CurrentUser.CreateSubKey(Settings)) key.SetValue("LocalActions",local.Checked ? 1 : 0);
-        };
-        menu.Items.Add(local);
-        menu.Items.Add("Abrir Bloc de notas",null,delegate {LocalAction("lyrael-local:open-notepad",this);});
-        menu.Items.Add("Abrir Calculadora",null,delegate {LocalAction("lyrael-local:open-calculator",this);});
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Salir de esta app",null,delegate {ExitThread();});
+        menu=new DesktopTrayMenu(ExitThread);
+        using(var key=Registry.CurrentUser.OpenSubKey(Settings))savedPalette=key==null?null:key.GetValue("DesktopThemePalette") as string;
+        menu.UsePalette(TrayPalette.Decode(savedPalette));
         tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Malva",ContextMenuStrip=menu,Visible=true};
         tray.DoubleClick+=delegate {Open();};
         pulse=new System.Windows.Forms.Timer{Interval=15000};
         pulse.Tick+=delegate {Check();};
         pulse.Start();
         openPoll=new System.Windows.Forms.Timer{Interval=200};
-        openPoll.Tick+=delegate{if(openSignal.WaitOne(0))Open();};
+        openPoll.Tick+=delegate{if(openSignal.WaitOne(0))Open();if(configureSignal.WaitOne(0))Configure();};
         openPoll.Start();
         CreateChat();
         Check();
@@ -115,7 +86,8 @@ internal sealed class LyraelDesktop : ApplicationContext
 
     async void CreateChat(){
         var next=new LyraelChatWindow(server,profileRoot,icon=>tray.Icon=icon,action=>LocalAction(action,this),
-            setShortcutIcon: icon=>WindowsBrandIcon.Update(profileRoot,Application.ExecutablePath,icon));
+            setShortcutIcon: icon=>WindowsBrandIcon.Update(profileRoot,Application.ExecutablePath,icon),
+            desktop:HandleDesktop,recover:Configure);
         chat=next;
         await next.Initialize();
     }
@@ -124,6 +96,72 @@ internal sealed class LyraelDesktop : ApplicationContext
         try {if(chat==null)CreateChat();chat.Present();Record("Ventana de chat abierta.",false);}
         catch(Exception){MessageBox.Show("No pude abrir la ventana de Malva.", "Malva");}
     }
+    internal async Task<DesktopResult> HandleDesktop(DesktopRequest request)
+    {
+        string error=null;
+        try{
+            switch(request.Action){
+                case "get":break;
+                case "theme":
+                    var encoded=request.Palette.Encode();
+                    if(encoded!=savedPalette){
+                        menu.UsePalette(request.Palette);
+                        using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue("DesktopThemePalette",encoded);
+                        savedPalette=encoded;
+                    }
+                    break;
+                case "configure":
+                    if(configuring || updating){error="Termina primero la otra operación de escritorio.";break;}
+                    Configure();
+                    break;
+                case "checkUpdate":
+                    if(updating || configuring){error="Ya hay una operación de escritorio en curso.";break;}
+                    updating=true;
+                    try{
+                        if(await LyraelUpdate.OfferAsync()){ExitThread();break;}
+                    }catch(System.Net.Http.HttpRequestException){
+                        error="No se pudo conectar con GitHub. Comprueba tu conexión y vuelve a intentarlo.";
+                    }catch(TaskCanceledException){
+                        error="GitHub no respondió a tiempo. Prueba de nuevo en un momento.";
+                    }catch(Exception){
+                        error="No se pudo completar la comprobación de actualizaciones.";
+                    }finally{updating=false;}
+                    break;
+                case "setStartup":
+                    if(showingConsent || configuring || updating){error="Termina primero la otra operación de escritorio.";break;}
+                    if(request.Value && !IsAutorun() && !Confirm("¿Abrir Malva al iniciar sesión en Windows?","Arranque de Malva")){
+                        error="No se ha cambiado el arranque con Windows.";break;
+                    }
+                    SetAutorun(request.Value);
+                    break;
+                case "setLocalActions":
+                    if(showingConsent || configuring || updating){error="Termina primero la otra operación de escritorio.";break;}
+                    if(request.Value && !ActionsOn() && !Confirm("Malva solo podrá abrir la Calculadora o el Bloc de notas y preguntará antes de abrirlos. ¿Activar?","Acciones locales de Malva")){
+                        error="No se han activado las acciones locales.";break;
+                    }
+                    using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue("LocalActions",request.Value?1:0);
+                    break;
+            }
+        }catch(Exception){error="No se pudo completar esa acción de escritorio.";}
+        return new DesktopResult{id=request.Id,ok=error==null,state=State(),error=error};
+    }
+
+    bool Confirm(string message,string caption)
+    {
+        showingConsent=true;
+        try{
+            var owner=chat!=null && chat.Visible?chat:null;
+            return MessageBox.Show(owner,message,caption,MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+        }finally{showingConsent=false;}
+    }
+
+    DesktopState State()
+    {
+        return new DesktopState{server=server.AbsoluteUri,status=lastHealth.HasValue?(lastHealth.Value?"online":"offline"):"checking",
+            version=typeof(LyraelDesktop).Assembly.GetName().Version.ToString(3),startup=IsAutorun(),localActions=ActionsOn(),activity=activity.ToArray()};
+    }
+
     internal static string AppFor(string intent){
         if(intent=="lyrael-local:open-notepad")return "notepad.exe";
         if(intent=="lyrael-local:open-calculator")return "calc.exe";
@@ -137,7 +175,7 @@ internal sealed class LyraelDesktop : ApplicationContext
         string app=AppFor(intent);
         if(app==null) return false;
         if(!ActionsOn()){
-            MessageBox.Show("Activa «Permitir acciones locales» desde el icono de Malva en este equipo.", "Malva");
+            MessageBox.Show("Activa «Permitir acciones locales» en Ajustes → General → Escritorio de Malva en este equipo.", "Malva");
             return false;
         }
         string label=app=="notepad.exe"?"Bloc de notas":"Calculadora";
@@ -153,6 +191,12 @@ internal sealed class LyraelDesktop : ApplicationContext
     }
 
     void Configure(){
+        if(configuring || showingConsent || updating || disposed)return;
+        configuring=true;
+        try{ShowConfiguration();}finally{configuring=false;}
+    }
+
+    void ShowConfiguration(){
         using(var form=new Form{Text="Servidor de Malva",ClientSize=new Size(500,125),
                    StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
                    MaximizeBox=false,MinimizeBox=false}){
@@ -169,14 +213,22 @@ internal sealed class LyraelDesktop : ApplicationContext
                     MessageBox.Show(form,"Usa HTTPS con tu dirección de Tailscale (.ts.net) o http://127.0.0.1:8001/gui/ en el servidor.","Malva");
                     return;
                 }
-                using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue("Url",new Uri(value).AbsoluteUri);
-                server=new Uri(value);
+                var next=new Uri(value);
+                if(String.Equals(server.AbsoluteUri,next.AbsoluteUri,StringComparison.Ordinal)){
+                    form.DialogResult=DialogResult.Cancel;return;
+                }
+                if(MessageBox.Show(form,"¿Cambiar el servidor de Malva a "+next.AbsoluteUri+"?\n\nLa aplicación abrirá el nuevo servidor y cerrará la vista anterior.",
+                    "Confirmar cambio de servidor",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue("Url",next.AbsoluteUri);
+                server=next;
                 lastHealth=null;
                 form.DialogResult=DialogResult.OK;
             };
             form.Controls.AddRange(new Control[]{label,input,ok,cancel});
             var previous=chat;
-            if(form.ShowDialog()==DialogResult.OK){
+            var owner=previous!=null && previous.Visible?previous:null;
+            if(form.ShowDialog(owner)==DialogResult.OK){
                 bool wasVisible=previous!=null && previous.Visible;
                 if(previous!=null)previous.ClosePermanently();
                 WindowsBrandIcon.Update(profileRoot,Application.ExecutablePath,null);
@@ -207,18 +259,20 @@ internal sealed class LyraelDesktop : ApplicationContext
     }
     async void Check(){
         if(Interlocked.Exchange(ref checking,1)!=0)return;
+        var checkedServer=server;
         bool online=false;
         try{
             using(var client=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(5)}){
-                using(var response=await client.GetAsync(new Uri(server,"/health")))online=response.IsSuccessStatusCode;
+                using(var response=await client.GetAsync(new Uri(checkedServer,"/health")))online=response.IsSuccessStatusCode;
             }
         }catch(Exception){}
+        Interlocked.Exchange(ref checking,0);
+        if(disposed)return;
+        if(checkedServer!=server){Check();return;}
         if(lastHealth!=online){
-            state.Text=online?"Servidor conectado":"Servidor no accesible";
-            Record(state.Text,lastHealth.HasValue);
+            Record(online?"Servidor conectado":"Servidor no accesible",lastHealth.HasValue);
             lastHealth=online;
         }
-        Interlocked.Exchange(ref checking,0);
     }
     static bool IsAutorun(){
         using(var key=Registry.CurrentUser.OpenSubKey(RunKey))return key!=null&&key.GetValue("LyraelDesktop")!=null;
@@ -230,10 +284,12 @@ internal sealed class LyraelDesktop : ApplicationContext
         }
     }
     protected override void ExitThreadCore(){
+        if(disposed)return;
+        disposed=true;
         openPoll.Stop();openPoll.Dispose();
         pulse.Stop();pulse.Dispose();
         if(chat!=null)chat.ClosePermanently();
-        tray.Visible=false;tray.Dispose();
+        tray.Visible=false;tray.Dispose();menu.Dispose();
         base.ExitThreadCore();
     }
 }

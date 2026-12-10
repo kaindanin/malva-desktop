@@ -1,5 +1,8 @@
 using System;
 using System.Drawing;
+using System.Collections.Generic;
+using System.Collections.Concurrent;
+using System.Linq;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Net;
@@ -14,6 +17,34 @@ internal static class DesktopIntegrationTest
     static Color lastIcon;
     static byte[] red,blue;
     static HttpListener fixture;
+    static readonly List<string> desktopCalls=new List<string>(), desktopPalettes=new List<string>();
+    static readonly ConcurrentQueue<string> desktopResults=new ConcurrentQueue<string>();
+    static volatile bool tryWrongRoute,unavailable;
+    static int servedNewPage,servedFrame;
+    const string BridgeHtml=@"<script>
+       const send=(id,action,extra={})=>chrome.webview.postMessage({kind:'malva-desktop',id,action,...extra});
+       const palette=(dark,background,foreground,border,hover)=>({theme:{dark,background,foreground,border,hover}});
+       chrome.webview.addEventListener('message',e=>{
+         if(e.data.kind==='malva-desktop-result') fetch('/qa-bridge',{method:'POST',body:JSON.stringify(e.data)});
+       });
+       history.pushState(null,'','/gui/settings/?desktop=1');
+       send('get-1','get');
+       send('theme-light','theme',palette(false,'#fbfcfd','#121417','#e2e3e4','#f4f6f7'));
+       send('theme-dark','theme',palette(true,'#151719','#edefee','#26282a','#202325'));
+       send('configure-1','configure');
+       send('update-1','checkUpdate');
+       send('startup-1','setStartup',{value:true});
+       send('actions-1','setLocalActions',{value:false});
+       send('reject-command','launch',{value:true});
+       send('reject-url','configure',{url:'https://example.net/'});
+       send('reject-executable','checkUpdate',{executable:'calc.exe'});
+       send('reject-bool','setStartup',{value:'true'});
+       send('reject-additional','get',{extra:true});
+       send('reject-theme','theme',palette(false,'url(file://test)','#121417','#e2e3e4','#f4f6f7'));
+       send('reject-large','get',{extra:'x'.repeat(2048)});
+       send('invalid id','get');
+       setInterval(async()=>{if((await fetch('/qa-wrong-route')).status===200)location.href='/gui/unexpected';},250);
+       </script><iframe src=""/child""></iframe>";
 
     [STAThread] static int Main(string[] args)
     {
@@ -63,13 +94,24 @@ internal static class DesktopIntegrationTest
                         if((request.Request.Headers["Cookie"]??"").IndexOf("qa=yes",StringComparison.Ordinal)<0){output.StatusCode=401;}
                         else if(mode==2){output.StatusCode=204;}
                         else {var image=mode==0?red:blue;output.ContentLength64=image.Length;output.OutputStream.Write(image,0,image.Length);}
+                    }else if(path=="/qa-bridge"){
+                        using(var reader=new StreamReader(request.Request.InputStream))desktopResults.Enqueue(reader.ReadToEnd());
+                        output.StatusCode=204;
+                    }else if(path=="/qa-wrong-route"){
+                        output.StatusCode=tryWrongRoute?200:204;
+                    }else if(path=="/gui/unexpected" || path=="/child"){
+                        if(path=="/gui/unexpected")Interlocked.Increment(ref servedNewPage);else Interlocked.Increment(ref servedFrame);
+                        var body=System.Text.Encoding.UTF8.GetBytes("<script>chrome.webview.postMessage({kind:'malva-desktop',id:'reject-"+(path=="/gui/unexpected"?"other":"child")+"',action:'get'});</script>");
+                        output.ContentType="text/html; charset=utf-8";output.ContentLength64=body.Length;output.OutputStream.Write(body,0,body.Length);
+                    }else if(path=="/gui/" && unavailable){
+                        output.StatusCode=503;
                     }else if(path=="/gui/"||path=="/health"){
                         output.ContentType="text/html; charset=utf-8";
                         if(path=="/gui/"){
                             Interlocked.Increment(ref seenGui);
                             output.AppendHeader("Set-Cookie","qa=yes; Path=/; HttpOnly; SameSite=Strict; Max-Age=1200");
                         }
-                        var bytes=System.Text.Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>OpenJarvis (fixture)</title><h1>Lyrael local QA</h1>");
+                        var bytes=System.Text.Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>OpenJarvis (fixture)</title><h1>Lyrael local QA</h1>"+(path=="/gui/"?BridgeHtml:""));
                         output.ContentLength64=bytes.Length;output.OutputStream.Write(bytes,0,bytes.Length);
                     }else{Interlocked.Increment(ref ignoredRequests);output.StatusCode=404;}
                 }
@@ -110,6 +152,41 @@ internal static class DesktopIntegrationTest
         Console.WriteLine("Passed: real Windows shortcut uses the authenticated portrait; other targets are ignored");
     }
 
+    static void CheckTray(DesktopTrayMenu menu,string[] palettes)
+    {
+        if(menu.Items.Count!=1 || menu.Items[0].Text!="Salir")throw new Exception("Tray must have exactly one Exit command");
+        if(palettes.Length!=2)throw new Exception("Expected two palettes");
+        foreach(var encoded in palettes){
+            var palette=TrayPalette.Decode(encoded);
+            if(palette==null)throw new Exception("Invalid captured palette");
+            menu.UsePalette(palette);
+            menu.Show(new Point(120,120));
+            if(menu.Region==null || menu.Region.IsVisible(0,0) || !menu.Region.IsVisible(menu.Width/2,menu.Height/2))
+                throw new Exception("Tray is not rounded");
+            if(!SystemInformation.HighContrast && menu.Palette.Background.ToArgb()!=palette.Background.ToArgb())
+                throw new Exception("Tray palette does not come from web");
+            if(!SystemInformation.HighContrast){
+                using(var screenshot=new Bitmap(menu.Width,menu.Height)){
+                    menu.DrawToBitmap(screenshot,new Rectangle(0,0,menu.Width,menu.Height));
+                    var observed=screenshot.GetPixel(3,menu.Height/2);
+                    if(observed.ToArgb()!=palette.Background.ToArgb())
+                        throw new Exception("Rendered tray surface does not match the web palette: "+observed);
+                }
+            }
+            menu.Close();
+            Console.WriteLine("Passed: real rounded tray rendering / mode="+(palette.Dark?"dark":"light"));
+        }
+    }
+
+    static Task<DesktopResult> Capture(DesktopRequest r)
+    {
+        desktopCalls.Add(r.Id);
+        if(r.Palette!=null)desktopPalettes.Add(r.Palette.Encode());
+        return Task.FromResult(new DesktopResult{id=r.Id,ok=true,state=new DesktopState{
+            server="http://127.0.0.1/fixture",status="online",version="0.1.5",
+            startup=r.Value,localActions=false,activity=new[]{"fixture activity"}}});
+    }
+
     static async Task Verify(Uri uri,string profile)
     {
         if(!WindowPlacement.SelfTest())throw new Exception("monitor/unit");
@@ -118,11 +195,23 @@ internal static class DesktopIntegrationTest
         normal=new Rectangle(normal.X+80,normal.Y+70,Math.Min(620,normal.Width-100),Math.Min(520,normal.Height-90));
         WindowPlacement saved=null;
         using(var chat=new LyraelChatWindow(origin,profile,ColorIcon,x=>{throw new Exception("Unexpected local action");},
-            new WindowPlacement(normal,false),x=>saved=x,500)){
+            new WindowPlacement(normal,false),x=>saved=x,500,desktop:Capture)){
             chat.Present();
             await chat.Initialize();
             await Require(()=>seenGui>0 && lastIcon.R>100 && lastIcon.B<30,"real embedded WebView2 chat using authenticated portrait");
             CheckShortcut(chat.Icon,profile);
+            await Require(()=>desktopResults.Count>=7 && servedFrame>0,"real /gui/settings SPA bridge replies to valid requests");
+            var ids=new[]{"get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1"};
+            if(!ids.SequenceEqual(desktopCalls) || desktopResults.Any(x=>!x.Contains("malva-desktop-result")) ||
+               !desktopResults.Any(x=>x.Contains("fixture activity") && x.Contains("0.1.5") && x.Contains("online")))
+                throw new Exception("Unexpected dispatch, denied request, or state payload");
+            Console.WriteLine("Passed: executable, URL, frame, extra fields, oversized payload, invalid ID and invalid colors denied");
+            int exits=0;
+            using(var menu=new DesktopTrayMenu(()=>++exits)){
+                CheckTray(menu,desktopPalettes.ToArray());
+                ((ToolStripMenuItem)menu.Items[0]).PerformClick();
+                if(exits!=1)throw new Exception("Exit did not invoke the native action");
+            }
             if(chat.Text!="Malva")throw new Exception("Wrong native window name");
             var externalIcon=SendMessage(chat.Handle,0x7f,new IntPtr(1),IntPtr.Zero);
             if(externalIcon==IntPtr.Zero)throw new Exception("Taskbar window icon handle absent");
@@ -147,6 +236,11 @@ internal static class DesktopIntegrationTest
             await Require(()=>lastIcon.B>220 && lastIcon.R<10,"new portrait from server refreshes native icon");
             mode=2;
             await Require(()=>lastIcon.B<220||lastIcon.R>10,"removed portrait restores default");
+            tryWrongRoute=true;
+            await Require(()=>servedNewPage>0,"real WebView2 navigated to a non-chat path on same origin");
+            await Task.Delay(350);
+            if(!ids.SequenceEqual(desktopCalls))throw new Exception("Desktop bridge accepted a same-origin non-chat document");
+            tryWrongRoute=false;
             chat.ClosePermanently();
         }
         var previous=saved;
@@ -159,6 +253,22 @@ internal static class DesktopIntegrationTest
             reopened.ClosePermanently();
         }
         Console.WriteLine("Passed: fresh window restores maximized and previous normal bounds");
+        unavailable=true;
+        int recoverCalls=0;
+        using(var offline=new LyraelChatWindow(origin,profile,_=>{},_=>{},previous,_=>{},500,recover:()=>++recoverCalls)){
+            offline.Present();
+            await offline.Initialize();
+            var retry=(Button)offline.Controls.Find("RetryServer",true)[0];
+            var configure=(Button)offline.Controls.Find("ChangeServer",true)[0];
+            await Require(()=>retry.Visible && configure.Visible,"unavailable server offers visible native recovery");
+            configure.PerformClick();
+            if(recoverCalls!=1)throw new Exception("Recovery did not invoke configuration");
+            int attempts=seenGui;
+            unavailable=false;
+            retry.PerformClick();
+            await Require(()=>seenGui>attempts && !retry.Visible,"native retry opens /gui/ again");
+            offline.ClosePermanently();
+        }
     }
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wparam,IntPtr lparam);
 }

@@ -24,6 +24,10 @@ internal sealed class LyraelChatWindow : Form
     readonly Action<WindowPlacement> savePlacement;
     readonly WebView2 web;
     readonly Label status;
+    readonly TableLayoutPanel recovery;
+    readonly Button retry;
+    readonly Func<DesktopRequest,Task<DesktopResult>> desktop;
+    int bridgeDocument;
     readonly Timer iconTimer;
     Icon portrait;
     byte[] portraitBytes;
@@ -32,10 +36,11 @@ internal sealed class LyraelChatWindow : Form
     WindowPlacement placement;
 
     internal LyraelChatWindow(Uri origin,string profileRoot,Action<Icon> onIcon,Action<string> onLocal,
-                              WindowPlacement starting=null,Action<WindowPlacement> store=null,int pollingMs=30000,Action<Icon> setShortcutIcon=null)
+                              WindowPlacement starting=null,Action<WindowPlacement> store=null,int pollingMs=30000,Action<Icon> setShortcutIcon=null,
+                              Func<DesktopRequest,Task<DesktopResult>> desktop=null,Action recover=null)
     {
         server=origin;this.profileRoot=profileRoot;setIcon=onIcon;runLocal=onLocal;savePlacement=store??(value=>value.Save());
-        this.setShortcutIcon=setShortcutIcon??(_=>{});
+        this.setShortcutIcon=setShortcutIcon??(_=>{});this.desktop=desktop;
         Text="Malva";
         Icon=SystemIcons.Application;
         StartPosition=FormStartPosition.Manual;
@@ -46,9 +51,22 @@ internal sealed class LyraelChatWindow : Form
         Bounds=WindowPlacement.Fit(placement.Normal,screens,primary);
         if(placement.Maximized)WindowState=FormWindowState.Maximized;
         web=new WebView2{Dock=DockStyle.Fill,Visible=false,AllowExternalDrop=false};
-        status=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,Text="Cargando Malva…",Padding=new Padding(28)};
+        recovery=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(28)};
+        recovery.RowStyles.Add(new RowStyle(SizeType.Percent,42));
+        recovery.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        recovery.RowStyles.Add(new RowStyle(SizeType.Percent,58));
+        status=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.BottomCenter,Text="Cargando Malva.",
+            Padding=new Padding(0,0,0,14)};
+        retry=new Button{Name="RetryServer",Text="Reintentar",AutoSize=true,Visible=false};
+        retry.Click+=delegate{chatLoaded=false;OpenChat();};
+        var configuration=new Button{Name="ChangeServer",Text="Cambiar servidor",AutoSize=true,Visible=recover!=null};
+        if(recover!=null)configuration.Click+=delegate{recover();};
+        var recoveryButtons=new FlowLayoutPanel{Anchor=AnchorStyles.None,AutoSize=true,WrapContents=false};
+        recoveryButtons.Controls.AddRange(new Control[]{retry,configuration});
+        recovery.Controls.Add(status,0,0);
+        recovery.Controls.Add(recoveryButtons,0,1);
         Controls.Add(web);
-        Controls.Add(status);
+        Controls.Add(recovery);
         Resize+=delegate{Remember();};
         Move+=delegate{Remember();};
         FormClosing+=delegate(object sender,FormClosingEventArgs e){
@@ -70,7 +88,7 @@ internal sealed class LyraelChatWindow : Form
         }
         if(WindowState==FormWindowState.Minimized)WindowState=placement.Maximized?FormWindowState.Maximized:FormWindowState.Normal;
         Activate();
-        if(initialized && SameOrigin(web.Source) && web.Source.AbsolutePath=="/health")OpenChat();
+        if(initialized && !chatLoaded)OpenChat();
         else if(initialized)BeginPortraitRefresh();
     }
 
@@ -100,10 +118,14 @@ internal sealed class LyraelChatWindow : Form
                 if(e.IsSuccess && wantChat && SameOrigin(web.Source) && web.Source.AbsolutePath=="/health"){
                     OpenChat();return;
                 }
-                if(e.IsSuccess && wantChat && SameOrigin(web.Source)){status.Hide();web.Show();}
+                if(wantChat && ((!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled) ||
+                                e.HttpStatusCode==404 || e.HttpStatusCode>=500)){
+                    ShowRecovery("No se pudo conectar al servidor de Malva.",true);return;
+                }
+                if(e.IsSuccess && wantChat && SameOrigin(web.Source)){recovery.Hide();web.Show();}
                 if(e.IsSuccess)await RefreshPortrait();
             };
-            core.WebMessageReceived+=OnPortrait;
+            core.WebMessageReceived+=OnPageMessage;
             initialized=true;
             iconTimer.Start();
             if(wantChat)OpenChat(); else core.Navigate(new Uri(server,"/health").AbsoluteUri);
@@ -121,8 +143,7 @@ internal sealed class LyraelChatWindow : Form
     {
         if(!initialized || permanent || chatLoaded)return;
         chatLoaded=true;
-        status.Hide();
-        web.Show();
+        ShowRecovery("Cargando Malva.",false);
         web.CoreWebView2.Navigate(server.AbsoluteUri+"?desktop=1");
     }
 
@@ -140,7 +161,7 @@ internal sealed class LyraelChatWindow : Form
 
     void OnNavigation(object sender,CoreWebView2NavigationStartingEventArgs e)
     {
-        if(SameOrigin(ParseUri(e.Uri)))return;
+        if(SameOrigin(ParseUri(e.Uri))){unchecked{++bridgeDocument;}return;}
         e.Cancel=true;
         if(!e.IsUserInitiated || !SameOrigin(web.Source))return;
         if(LyraelDesktop.AppFor(e.Uri)!=null){runLocal(e.Uri);return;}
@@ -171,6 +192,55 @@ internal sealed class LyraelChatWindow : Form
              "if(total>"+MaxPortrait+"){await stream.cancel();return;} pieces.push(String.fromCharCode.apply(null,part.value));} "+
              "let image=btoa(pieces.join('')); chrome.webview.postMessage({id:n,image});}catch{}})();";
         try{await web.CoreWebView2.ExecuteScriptAsync(script);}catch{}
+    }
+
+    bool DesktopPage(Uri source,string action)
+    {
+        if(!SameOrigin(source))return false;
+        string path=source.AbsolutePath;
+        if(path.EndsWith("/",StringComparison.Ordinal))path=path.Substring(0,path.Length-1);
+        if(path=="/gui" || path=="/gui/settings")return true;
+        if(action!="theme")return false;
+        switch(path){
+            case "/gui/dashboard":case "/gui/get-started":case "/gui/data-sources":case "/gui/agents":
+            case "/gui/logs":case "/gui/our-space":case "/gui/lyrael-relationship":case "/gui/account":return true;
+            default:return false;
+        }
+    }
+
+    async void OnPageMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if(permanent || !SameOrigin(ParseUri(e.Source)) || !SameOrigin(web.Source))return;
+        if(desktop!=null){
+            var request=DesktopRequest.Read(e.WebMessageAsJson);
+            if(request!=null && DesktopPage(ParseUri(e.Source),request.Action) && DesktopPage(web.Source,request.Action)){
+                int document=bridgeDocument;
+                // WebView2 callbacks must unwind before showing any native modal dialog.
+                await Task.Yield();
+                if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
+                if(request.Action!="get" && request.Action!="theme" && !Visible)return;
+                try{
+                    var response=await desktop(request);
+                    if(response==null || permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
+                    var result=new System.Collections.Generic.Dictionary<string,object>{
+                        {"kind",response.kind},{"id",response.id},{"ok",response.ok}};
+                    if(response.state!=null)result["state"]=response.state;
+                    if(response.error!=null)result["error"]=response.error;
+                    web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(result));
+                }catch{}
+                return;
+            }
+        }
+        OnPortrait(sender,e);
+    }
+
+    void ShowRecovery(string message,bool canRetry)
+    {
+        web.Hide();
+        status.Text=message;
+        retry.Visible=canRetry;
+        recovery.Show();
+        recovery.BringToFront();
     }
 
     sealed class Message { public string id {get;set;} public bool clear {get;set;} public string image {get;set;} }

@@ -7,10 +7,13 @@ El cliente portátil puede usarse sin instalar. Para una instalación por usuari
 ## Empezar
 
 1. Descarga `MalvaDesktop.exe` desde **Releases** y guárdalo en una carpeta escribible por tu usuario, como `%LOCALAPPDATA%\LyraelDesktop`. No cambies el nombre del archivo. Esta primera compilación no tiene firma Authenticode.
-2. En la bandeja, abre **Cambiar servidor…** y escribe la dirección HTTPS de tu propia web de Lyrael en Tailscale, con `/gui/` al final. Para una instalación en el mismo equipo, el valor predeterminado es `http://127.0.0.1:8001/gui/`.
-3. Pulsa **Abrir Malva** e inicia sesión en la web. No se guardan las credenciales de la web en el cliente.
+2. Haz doble clic en el icono de Malva de la bandeja para abrir la app. Inicia sesión en la web. El cliente no guarda tu contraseña.
+3. En **Ajustes → General → Escritorio**, usa **Cambiar servidor** para configurar la dirección HTTPS de tu servidor de Tailscale, terminada en `/gui/`. El valor predeterminado para este mismo equipo es `http://127.0.0.1:8001/gui/`.
 
-Puedes activar el inicio con Windows en la bandeja. Las acciones locales de Calculadora y Bloc de notas están desactivadas por defecto y piden permiso cada vez. No hay control remoto.
+El clic derecho en el icono ofrece únicamente **Salir**. Este menú sigue el tema de la web. El panel **Escritorio** muestra el servidor, la conexión, la actividad local y la versión; también permite activar el inicio con Windows y las acciones locales. Calculadora y Bloc de notas siguen pidiendo confirmación cada vez y no hay control remoto.
+
+Si la web no abre, la pantalla de recuperación ofrece **Cambiar servidor** y **Reintentar**. Para una versión anterior de la web sin panel Escritorio, también puedes ejecutar `MalvaDesktop.exe --configure`. Introduce la nueva dirección en el diálogo nativo y confirma el cambio: ningún enlace web puede reemplazar la dirección por sí solo.
+
 
 Si vienes de Lyrael Desktop, cierra su bandeja y usa el MSI de Malva una vez. El actualizador antiguo espera el nombre y la URL anteriores; después de este paso podrás usar el actualizador de Malva. No hace falta desinstalar primero.
 
@@ -28,7 +31,7 @@ Desde la bandeja, pulsa **Comprobar actualizaciones…**. La app solo busca vers
 
 ## Compilar
 
-En Windows con .NET Framework 4.8, ejecuta `.\build.ps1 -BuildOnly -Version 0.1.4`. El script compila y ejecuta la comprobación local; el resultado queda en `dist\MalvaDesktop.exe`. Para instalar desde el código, ejecuta `.\build.ps1`. Usa `-AllowLocalLink` únicamente si quieres registrar en Windows los enlaces de acciones del chat; aún tendrás que activarlas desde la bandeja.
+En Windows con .NET Framework 4.8, ejecuta `.\build.ps1 -BuildOnly -Version 0.1.4`. El script compila y ejecuta la comprobación local; el resultado queda en `dist\MalvaDesktop.exe`. Para instalar desde el código, ejecuta `.\build.ps1`. Usa `-AllowLocalLink` únicamente si quieres registrar en Windows los enlaces de acciones del chat; aún tendrás que activarlas en **Ajustes → General → Escritorio**.
 
 
-Para el ensayo de escritorio con una web local ficticia, añade el parámetro -RunDesktopChecks. Incluye la licencia y los avisos de WebView2 al distribuir el binario.
+Para el ensayo de escritorio con una web local ficticia y un perfil aislado, añade `-RunDesktopChecks`. Comprueba el puente WebView2 en `/gui/settings`, el rechazo de mensajes de marcos y rutas ajenas, los dos temas del menú redondeado y la recuperación si el servidor no responde. Incluye la licencia y los avisos de WebView2 al distribuir el binario.
