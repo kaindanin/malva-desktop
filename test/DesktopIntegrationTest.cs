@@ -189,30 +189,83 @@ setInterval(async()=>{
         Console.WriteLine("Passed: real Windows shortcut uses the authenticated portrait; other targets are ignored");
     }
 
-    static void CheckTray(DesktopTrayMenu menu,string[] palettes)
+    static void CheckTray(DesktopTrayMenu menu,string[] palettes,string profile)
     {
         if(menu.Items.Count!=1 || menu.Items[0].Text!="Salir")throw new Exception("Tray must have exactly one Exit command");
         if(palettes.Length!=2)throw new Exception("Expected two palettes");
-        foreach(var encoded in palettes){
-            var palette=TrayPalette.Decode(encoded);
-            if(palette==null)throw new Exception("Invalid captured palette");
-            menu.UsePalette(palette);
-            menu.Show(new Point(120,120));
-            if(menu.Region==null || menu.Region.IsVisible(0,0) || !menu.Region.IsVisible(menu.Width/2,menu.Height/2))
-                throw new Exception("Tray is not rounded");
-            if(!SystemInformation.HighContrast && menu.Palette.Background.ToArgb()!=palette.Background.ToArgb())
-                throw new Exception("Tray palette does not come from web");
-            if(!SystemInformation.HighContrast){
-                using(var screenshot=new Bitmap(menu.Width,menu.Height)){
-                    menu.DrawToBitmap(screenshot,new Rectangle(0,0,menu.Width,menu.Height));
-                    var observed=screenshot.GetPixel(3,menu.Height/2);
-                    if(observed.ToArgb()!=palette.Background.ToArgb())
-                        throw new Exception("Rendered tray surface does not match the web palette: "+observed);
+        using(var previews=new Bitmap(384,228))
+        using(var canvas=Graphics.FromImage(previews)){
+            canvas.Clear(Color.FromArgb(108,105,125));
+            int row=0;
+            foreach(var encoded in palettes){
+                var palette=TrayPalette.Decode(encoded);
+                if(palette==null)throw new Exception("Invalid captured palette");
+                menu.UsePalette(palette);
+                menu.Show(new Point(120,120));
+                menu.Refresh();
+                if(menu.Width<120 || menu.Items[0].Bounds.Width<menu.Width-20)
+                    throw new Exception("Native tray layout width: "+menu.Width+" / "+menu.Items[0].Bounds);
+                if(!menu.PresentedWithAlpha || menu.Region!=null)throw new Exception("Native tray did not use continuous transparency");
+                if(!SystemInformation.HighContrast && menu.Palette.Background.ToArgb()!=palette.Background.ToArgb())
+                    throw new Exception("Tray palette does not come from web");
+                foreach(bool hover in new[]{false,true}){
+                    using(var image=menu.Snapshot(hover)){
+                        CheckTrayPixels(image,menu.Items[0].Bounds,hover?menu.Palette.Hover:menu.Palette.Background);
+                        if(image.GetPixel(2,menu.Height/2).ToArgb()!=menu.Palette.Background.ToArgb() ||
+                            image.GetPixel(menu.Width-3,menu.Height/2).ToArgb()!=menu.Palette.Background.ToArgb())
+                            throw new Exception("Hover paint overlaps the surface margin");
+                        canvas.DrawImageUnscaled(image,hover?206:24,row*102+18);
+                    }
+                }
+                menu.Items[0].Select();
+                menu.Refresh();
+                if(!menu.Items[0].Selected || !menu.PresentedWithAlpha)throw new Exception("Native tray selection did not repaint");
+                menu.Close();
+                if(menu.Visible)throw new Exception("Native tray did not close");
+                Console.WriteLine("Passed: real native layered tray, centered label and alpha corners / "+(palette.Dark?"dark":"light"));
+                row++;
+            }
+            previews.Save(Path.Combine(profile,"tray-preview.png"));
+        }
+        foreach(int percent in new[]{100,125,150,200}){
+            int pad=6*percent/100,width=146*percent/100,height=48*percent/100;
+            var item=Rectangle.FromLTRB(pad,pad,width-pad,height-pad);
+            var night=TrayPalette.Default(true);
+            using(var image=DesktopTrayMenu.Render(width,height,item,12*percent/100,8*percent/100,
+                13f*percent/100,night,false,false,"Salir"))
+                CheckTrayPixels(image,item,night.Background);
+            Console.WriteLine("Passed: label and corner compositing at "+percent+"% scale");
+        }
+    }
+
+    static void CheckTrayPixels(Bitmap image,Rectangle item,Color fill)
+    {
+        int w=image.Width,h=image.Height;
+        if(image.GetPixel(0,0).A!=0 || image.GetPixel(w-1,0).A!=0 ||
+            image.GetPixel(0,h-1).A!=0 || image.GetPixel(w-1,h-1).A!=0)
+            throw new Exception("Tray corners are not fully transparent");
+        int mixed=0;
+        for(int y=0;y<item.Top;y++)for(int x=0;x<w/4;x++){
+            var p=image.GetPixel(x,y);
+            if(p.A>0 && p.A<255){
+                mixed++;
+                if(fill.R<60 && p.R>95)throw new Exception("Light halo in the dark menu");
+            }
+        }
+        if(mixed<3)throw new Exception("Tray corners do not have a smooth alpha transition");
+        int minX=w,maxX=-1,minY=h,maxY=-1;
+        for(int y=h/2-item.Height/4;y<=h/2+item.Height/4;y++)
+            for(int x=w/4;x<w-w/4;x++){
+                var p=image.GetPixel(x,y);
+                if(p.A==255 && Math.Abs(p.R-fill.R)+Math.Abs(p.G-fill.G)+Math.Abs(p.B-fill.B)>80){
+                    minX=Math.Min(minX,x);maxX=Math.Max(maxX,x);minY=Math.Min(minY,y);maxY=Math.Max(maxY,y);
                 }
             }
-            menu.Close();
-            Console.WriteLine("Passed: real rounded tray rendering / mode="+(palette.Dark?"dark":"light"));
-        }
+        if(maxX<minX || maxY<minY || Math.Abs((minX+maxX+1)/2f-w/2f)>2 ||
+            Math.Abs((minY+maxY+1)/2f-(item.Top+item.Height/2f))>2.5 ||
+            Math.Abs((minY+maxY+1)/2f-h/2f)>3.5)
+            throw new Exception("The Exit label is not centered: "+minX+","+maxX+" / "+minY+","+maxY+
+                "; menu="+w+"x"+h+"; item="+item);
     }
 
     static Task<DesktopResult> Capture(DesktopRequest r)
@@ -303,7 +356,7 @@ setInterval(async()=>{
             Console.WriteLine("Passed: Account route accepted theme without exposing local settings");
             int exits=0;
             using(var menu=new DesktopTrayMenu(()=>++exits)){
-                CheckTray(menu,desktopPalettes.ToArray());
+                CheckTray(menu,desktopPalettes.ToArray(),profile);
                 ((ToolStripMenuItem)menu.Items[0]).PerformClick();
                 if(exits!=1)throw new Exception("Exit did not invoke the native action");
             }
@@ -315,7 +368,9 @@ setInterval(async()=>{
                 if(bmp.GetPixel(bmp.Width/2,bmp.Height/2).R<100 || bmp.GetPixel(0,0).A!=0)
                     throw new Exception("Taskbar icon does not show the rounded portrait");
             Console.WriteLine("Passed: actual Win32 window icon and name");
-            var adjusted=new Rectangle(normal.X+50,normal.Y+35,normal.Width-24,normal.Height-22);
+            // Keep the fixture inside its monitor even on 640 px headless Windows sessions.
+            var adjusted=WindowPlacement.Fit(new Rectangle(normal.X+50,normal.Y+35,normal.Width-24,normal.Height-22),
+                Screen.AllScreens.Select(screen=>screen.WorkingArea).ToArray(),Screen.PrimaryScreen.WorkingArea);
             chat.Bounds=adjusted; await Task.Delay(100);
             chat.Close();await Task.Delay(100);
             if(chat.Visible || saved==null || saved.Maximized || saved.Normal!=adjusted)throw new Exception("Position not saved");
@@ -344,7 +399,7 @@ setInterval(async()=>{
             if(reopened.WindowState!=FormWindowState.Maximized)throw new Exception("New window did not restore maximized");
             reopened.WindowState=FormWindowState.Normal;
             await Task.Delay(120);
-            if(reopened.Bounds!=previous.Normal)throw new Exception("Restored nonmaximized bounds changed");
+            if(reopened.Bounds!=previous.Normal)throw new Exception("Restored nonmaximized bounds changed: actual="+reopened.Bounds+" expected="+previous.Normal);
             reopened.ClosePermanently();
         }
         Console.WriteLine("Passed: fresh window restores maximized and previous normal bounds");
