@@ -8,7 +8,7 @@ El cliente portátil puede usarse sin instalar. Para una instalación por usuari
 
 1. Abre [la versión más reciente en GitHub](https://github.com/kaindanin/malva-desktop/releases/latest) y descarga `Malva-Setup-<versión>.msi` de **Assets**.
 2. Ejecuta el MSI y abre **Malva** desde Inicio. Es un instalador por usuario y no está firmado. No instala el servidor ni el modelo.
-3. En otro PC necesitas poder acceder a tu servidor Malva. Si la web no abre, usa **Cambiar servidor** en la pantalla de recuperación e introduce la dirección de tu servidor terminada en `/gui/`. Si la web ya está abierta, la dirección se cambia desde **Configuración → Administración → Conexión de la aplicación de Windows** con una cuenta de administrador. No cambia la fuente de inferencia.
+3. El MSI oficial conecta a Malva sin introducir la dirección. El equipo debe estar conectado a la red privada de Tailscale autorizada y tendrás que iniciar sesión en Malva. Si ya tenías una dirección guardada, el instalador no la cambia. Para usar otro servidor, usa **Cambiar servidor** desde la pantalla de recuperación o desde Administración.
 
 El clic derecho en el icono de la bandeja ofrece únicamente **Salir** y sigue el tema claro u oscuro de Malva. El doble clic abre la ventana. En la aplicación, **Configuración → General → Aplicación de escritorio** contiene el inicio con Windows y las acciones locales y **Avanzado → Conexión** muestra el estado.
 

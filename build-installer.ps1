@@ -5,6 +5,7 @@ param(
     [string]$NoticesFolder,
     [string]$OutputDirectory,
     [string]$WixBin,
+    [string]$DefaultServerUrl = 'https://servidor.taild9ba7a.ts.net:8444/gui/',
     [switch]$IsolatedTest
 )
 $ErrorActionPreference = 'Stop'
@@ -71,6 +72,15 @@ if($IsolatedTest){
     $all.ShortcutGuid='c024af79-c844-4b6c-a99b-fa5b33db02b9'
     $all.InitialServerGuid='04cfc2b7-952e-4be4-a6c7-3ca31c0d57cd'
 }
+if ($DefaultServerUrl -ne 'not-configured') {
+    $candidate = $null
+    if ($DefaultServerUrl -cnotmatch '^https://[a-z0-9][a-z0-9.-]*\.ts\.net(?::[0-9]{1,5})?/gui/$' -or
+        -not [Uri]::TryCreate($DefaultServerUrl,[UriKind]::Absolute,[ref]$candidate) -or
+        $candidate.HostNameType -ne [UriHostNameType]::Dns -or $candidate.Port -lt 1 -or $candidate.Port -gt 65535) {
+        throw 'Use an HTTPS .ts.net server URL ending in /gui/, or not-configured.'
+    }
+}
+$all.DefaultServerUrl=$DefaultServerUrl
 $all.Version=$v.ToString(3)
 $all.NextFileVersion=$v.ToString(3)+'.1'
 $all.ApplicationExe=$app

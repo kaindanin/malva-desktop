@@ -27,7 +27,7 @@
       REMOVE ~= "ALL" OR (Installed AND NOT REINSTALL) OR NOT LYRAELNEWERFILE
     </Condition>
     <Condition Message="Malva solo se puede instalar para el usuario actual.">NOT ALLUSERS OR REMOVE ~= "ALL"</Condition>
-    <Property Id="MALVAINSTALLERURL" Value="not-configured" Secure="yes" />
+    <Property Id="MALVAINSTALLERURL" Value="$(var.DefaultServerUrl)" Secure="yes" />
     <Property Id="EXISTINGMALVAURL">
       <RegistrySearch Id="CurrentMalvaUrl" Root="HKCU"
         Key="Software\$(var.RegistryMarker)" Name="Url" Type="raw" />

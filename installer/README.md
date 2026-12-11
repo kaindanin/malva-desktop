@@ -39,22 +39,17 @@ Construye dos MSI con `-IsolatedTest`, uno 0.1.1 y otro 0.1.2. Construye por seg
 
 El ensayo no inicia el cliente ni abre sesión. Los registros de Windows Installer quedan en una carpeta `dist\msi-qa-…`.
 
-## Instalador privado ya configurado
+## Dirección preconfigurada
 
-El MSI público no incluye el nombre de ningún servidor. Si una instalación se
-ha de conectar de entrada a un servidor privado, genera **una segunda copia**
-del MSI con el mismo ejecutable y número de versión y entrégala al servidor de
-Malva. El mismo script de compilación produce ambas copias. WiX asigna códigos
-de producto diferentes para que la copia privada también pueda aplicarse
-sobre una instalación pública de la misma versión. Los dos paquetes usan el
-mismo código de actualización y no crean aplicaciones duplicadas.
+Desde la 0.1.14, el MSI oficial de GitHub incluye por defecto la dirección
+HTTPS de Malva. El equipo debe tener acceso a la red privada de Tailscale
+autorizada y a una cuenta de Malva. El instalador solo incluye la URL, no
+credenciales, claves ni configuración de la red.
 
-El servidor autenticado rellena `MALVAINSTALLERURL` en la copia de descarga
-con su dirección HTTPS autorizada. Guarda localmente solo la URL configurada
-en el servidor, no en el código ni en GitHub. La plantilla que se entrega al
-servidor debe conservar `MALVAINSTALLERURL=not-configured` y la configuración
-privada debe indicar su versión y su SHA-256. Regenera la plantilla privada
-junto con cada versión. Nunca subas a GitHub una copia personalizada.
+Para preparar un MSI genérico, especifica -DefaultServerUrl not-configured.
+Ese valor también se usa para la plantilla opcional que un servidor Malva
+autenticado puede personalizar con su propia URL al descargarla.
+
 
 El MSI configura la conexión incluso al actualizar una instalación que aún
 no haya guardado ninguna dirección. Si el usuario ya guardó una dirección

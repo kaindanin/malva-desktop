@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$GenericQaMsi,
     [Parameter(Mandatory)][string]$ConfiguredQaMsi,
-    [Parameter(Mandatory)][string]$ExeSha256
+    [Parameter(Mandatory)][string]$ExeSha256,
+    [string]$ExpectedUrl = 'https://qa-malva.tail-qa.ts.net:8444/gui/'
 )
 $ErrorActionPreference='Stop'
 $generic=(Resolve-Path -LiteralPath $GenericQaMsi).Path
@@ -17,7 +18,7 @@ $qa='HKCU:\Software\LyraelDesktopSetupQA'
 $installed=Join-Path $env:LOCALAPPDATA 'Programs\Malva-Setup-QA'
 $marker=Join-Path $qa 'Installer'
 $exe=Join-Path $installed 'MalvaDesktop.exe'
-$expected='https://qa-malva.tail-qa.ts.net:8444/gui/'
+$expected=$ExpectedUrl
 $other='https://otro-servidor.tail-qa.ts.net:9444/gui/'
 $actual=[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\LyraelDesktop','Url',$null)
 if((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $marker) -or
