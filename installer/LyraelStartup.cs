@@ -29,7 +29,9 @@ internal static class LyraelStartupRegistration
             var legacyValue = "\"" + Path.Combine(local, "Programs", LegacyProgramFolder, "LyraelDesktop.exe") + "\" --tray";
             var value = "\"" + target + "\" --tray";
             if(args[0] == "--refresh-icon"){
+#if !SETUP_QA
                 WindowsBrandIcon.RefreshCached(Path.Combine(local,"LyraelDesktop"),target);
+#endif
                 return 0;
             }
             if(args[0] == "--enable" || args[0] == "--migrate"){

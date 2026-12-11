@@ -69,6 +69,7 @@ if($IsolatedTest){
     $all.NoticeGuid='211e2c47-2abc-4875-ac61-def7ef372276'
     $all.MarkerGuid='a1ab75c6-40ba-44a7-968d-560122908256'
     $all.ShortcutGuid='c024af79-c844-4b6c-a99b-fa5b33db02b9'
+    $all.InitialServerGuid='04cfc2b7-952e-4be4-a6c7-3ca31c0d57cd'
 }
 $all.Version=$v.ToString(3)
 $all.NextFileVersion=$v.ToString(3)+'.1'
