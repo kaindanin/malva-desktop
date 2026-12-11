@@ -45,7 +45,7 @@ foreach($document in @('LICENSE.txt','NOTICE.txt')){
     $license = Join-Path $sdk $document
     $resources += "/resource:$license,Lyrael.WebView2.$document"
 }
-$sources = @('LyraelDesktop.cs','LyraelUpdate.cs','LyraelChatWindow.cs','WindowPlacement.cs','EmbeddedBrowser.cs','WindowsBrandIcon.cs','DesktopBridge.cs','DesktopTrayMenu.cs','DesktopSettingsDialog.cs','ChatNotification.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
+$sources = @('LyraelDesktop.cs','LyraelUpdate.cs','LyraelChatWindow.cs','WindowPlacement.cs','EmbeddedBrowser.cs','WindowsBrandIcon.cs','DesktopBridge.cs','DesktopTrayMenu.cs','DesktopSettingsDialog.cs','ChatNotification.cs','ServerReachability.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
 $tmp = Join-Path $output ("MalvaDesktop-version-" + [Guid]::NewGuid().ToString('N') + '.cs')
 try {
     [IO.File]::WriteAllText($tmp, ('[assembly: System.Reflection.AssemblyVersion("' + $Version + '.0")][assembly: System.Reflection.AssemblyFileVersion("' + $Version + '.0")]'))
@@ -58,7 +58,7 @@ try {
         $qaExe = Join-Path $output 'desktop-qa.exe'
         $qaProfile = Join-Path $output ("qa-profile-"+[Guid]::NewGuid().ToString('N'))
         $null = New-Item -ItemType Directory -Path $qaProfile
-        & $compiler /nologo /target:exe /main:DesktopIntegrationTest /r:Microsoft.CSharp.dll /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/out:$qaExe" @references @resources @sources $tmp (Join-Path $PSScriptRoot 'test\DesktopIntegrationTest.cs')
+        & $compiler /nologo /target:exe /main:DesktopIntegrationTest /r:Microsoft.CSharp.dll /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/out:$qaExe" @references @resources @sources $tmp (Join-Path $PSScriptRoot 'test\DesktopIntegrationTest.cs') (Join-Path $PSScriptRoot 'test\DesktopRestartTest.cs')
         if($LASTEXITCODE -ne 0){throw 'No se pudo compilar el ensayo.'}
         $sock=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
         $sock.Start()

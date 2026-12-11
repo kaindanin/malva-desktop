@@ -15,6 +15,7 @@ internal sealed class LyraelChatWindow : Form
     const int MaxPortrait=165000;
     readonly Action<Icon> setShortcutIcon;
     const string PortraitPath="/v1/lyrael/portrait";
+    const string TrayWarmupPath="/gui/manifest.webmanifest";
     const string MemoryVotesPath="/gui/lyrael-relationship";
     const string InstallerDocs="https://developer.microsoft.com/microsoft-edge/webview2/";
     static bool loaderSet;
@@ -39,6 +40,8 @@ internal sealed class LyraelChatWindow : Form
     string requestId;
     bool initialized, wantChat, wantMemoryVotes, permanent, canSave, chatLoaded;
     WindowPlacement placement;
+    bool freshGui=true,preparingGui,networkPolicyEnabled,bypassServiceWorker,bypassHttpCache;
+    ulong? freshNavigationId;
 
     internal LyraelChatWindow(Uri origin,string profileRoot,Action<Icon> onIcon,Action<string> onLocal,
                               WindowPlacement starting=null,Action<WindowPlacement> store=null,int pollingMs=30000,Action<Icon> setShortcutIcon=null,
@@ -114,13 +117,15 @@ internal sealed class LyraelChatWindow : Form
     {
         wantMemoryVotes=true;
         Present();
-        if(!initialized || permanent || !wantMemoryVotes)return;
+        if(!initialized || permanent || !wantMemoryVotes || preparingGui)return;
         wantMemoryVotes=false;
         if(SameOrigin(web.Source) && web.Source.AbsolutePath.TrimEnd('/')==MemoryVotesPath)return;
         web.CoreWebView2.Navigate(MemoryVotesUri().AbsoluteUri);
     }
 
     Uri MemoryVotesUri(){return new Uri(server,MemoryVotesPath+"?desktop=1");}
+
+    internal bool StartHiddenAfterUpdate{get{return !Visible || WindowState==FormWindowState.Minimized;}}
 
     internal bool IsForegroundChat()
     {
@@ -163,8 +168,14 @@ internal sealed class LyraelChatWindow : Form
             };
             core.NavigationCompleted+=async delegate(object s,CoreWebView2NavigationCompletedEventArgs e){
                 if(permanent)return;
-                if(e.IsSuccess && wantChat && SameOrigin(web.Source) && web.Source.AbsolutePath=="/health"){
+                if(wantChat && SameOrigin(web.Source) && web.Source.AbsolutePath==TrayWarmupPath){
                     OpenChat();return;
+                }
+                if(freshNavigationId==e.NavigationId){
+                    freshNavigationId=null;
+                    if(e.IsSuccess && e.HttpStatusCode<400)freshGui=false;
+                    await RestoreGuiFetchPolicy();
+                    if(permanent)return;
                 }
                 if(wantChat && ((!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled) ||
                                 e.HttpStatusCode==404 || e.HttpStatusCode>=500)){
@@ -179,7 +190,7 @@ internal sealed class LyraelChatWindow : Form
             core.WebMessageReceived+=OnPageMessage;
             initialized=true;
             iconTimer.Start();
-            if(wantChat)OpenChat(); else core.Navigate(new Uri(server,"/health").AbsoluteUri);
+            if(wantChat)OpenChat(); else core.Navigate(new Uri(server,TrayWarmupPath).AbsoluteUri);
         } catch(Exception) {
             if(permanent)return;
             status.Text="No se ha podido abrir el chat incrustado. Comprueba que Microsoft Edge WebView2 Runtime esté instalado.";
@@ -190,14 +201,60 @@ internal sealed class LyraelChatWindow : Form
         }
     }
 
-    void OpenChat()
+    async void OpenChat()
     {
         if(!initialized || permanent || chatLoaded)return;
-        chatLoaded=true;
+        chatLoaded=true;preparingGui=true;
         ShowRecovery("Cargando Malva.",false);
-        var target=wantMemoryVotes?MemoryVotesUri().AbsoluteUri:server.AbsoluteUri+"?desktop=1";
-        wantMemoryVotes=false;
-        web.CoreWebView2.Navigate(target);
+        bool failed=false;
+        try{
+            if(freshGui){
+                // The old PWA worker may own /gui/ even after the executable
+                // updates. Bypass it and the HTTP cache for this load only,
+                // without clearing cookies, storage or the worker registration.
+                networkPolicyEnabled=await DevTools("Network.enable","{}");
+                if(permanent)return;
+                bypassServiceWorker=await FetchPolicy("Network.setBypassServiceWorker", "bypass",true);
+                if(permanent)return;
+                bypassHttpCache=await FetchPolicy("Network.setCacheDisabled", "cacheDisabled",true);
+            }
+            if(permanent)return;
+            var target=wantMemoryVotes?MemoryVotesUri().AbsoluteUri:server.AbsoluteUri+"?desktop=1";
+            wantMemoryVotes=false;
+            web.CoreWebView2.Navigate(target);
+        }catch(Exception){failed=true;}
+        finally{preparingGui=false;}
+        if(failed && !permanent){
+            await RestoreGuiFetchPolicy();
+            if(!permanent)ShowRecovery("No se pudo conectar al servidor de Malva.",true);
+        }
+    }
+
+    Task<bool> FetchPolicy(string method,string field,bool value)
+    {return DevTools(method,"{\""+field+"\":"+(value?"true":"false")+"}");}
+
+    async Task<bool> DevTools(string method,string args)
+    {
+        try{
+            await web.CoreWebView2.CallDevToolsProtocolMethodAsync(method,args);
+            return true;
+        }catch(Exception){return false;}
+    }
+
+    async Task RestoreGuiFetchPolicy()
+    {
+        if(bypassHttpCache){
+            bypassHttpCache=false;
+            await FetchPolicy("Network.setCacheDisabled","cacheDisabled",false);
+        }
+        if(bypassServiceWorker){
+            bypassServiceWorker=false;
+            await FetchPolicy("Network.setBypassServiceWorker","bypass",false);
+        }
+        if(networkPolicyEnabled){
+            networkPolicyEnabled=false;
+            await DevTools("Network.disable","{}");
+        }
     }
 
     static Uri ParseUri(string raw)
@@ -214,7 +271,10 @@ internal sealed class LyraelChatWindow : Form
 
     void OnNavigation(object sender,CoreWebView2NavigationStartingEventArgs e)
     {
-        if(SameOrigin(ParseUri(e.Uri))){
+        var target=ParseUri(e.Uri);
+        if(SameOrigin(target)){
+            if((networkPolicyEnabled || bypassServiceWorker || bypassHttpCache) && wantChat && target.AbsolutePath!=TrayWarmupPath)
+                freshNavigationId=e.NavigationId;
             unchecked{++bridgeDocument;}legacyThemeToken=null;modernTheme=false;
             compatibilityBar.Visible=hasFallback;
             return;
@@ -229,7 +289,11 @@ internal sealed class LyraelChatWindow : Form
     {
         e.Handled=true;
         if(!e.IsUserInitiated || !SameOrigin(web.Source))return;
-        if(LyraelDesktop.AppFor(e.Uri)!=null){runLocal(e.Uri);return;}
+        if(LyraelDesktop.AppFor(e.Uri)!=null){
+            var from=e.OriginalSourceFrameInfo;
+            if(from!=null && SameOrigin(ParseUri(from.Source)))runLocal(e.Uri);
+            return;
+        }
         var url=ParseUri(e.Uri);
         if(SameOrigin(url)){web.CoreWebView2.Navigate(url.AbsoluteUri);return;}
         OpenExternal(url);

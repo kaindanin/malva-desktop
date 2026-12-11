@@ -16,6 +16,8 @@ El instalador coloca un acceso en Inicio y permite desinstalar desde Windows sin
 
 Si el servidor aún no admite los ajustes en la web, busca **Ajustes de escritorio** en la ventana. Si no responde, quedan disponibles **Cambiar servidor** y **Reintentar**. También puedes abrir el diálogo nativo con `MalvaDesktop.exe --configure`.
 
+El estado de conexión comprueba que la web del servidor responda, independientemente de Ollama. Solo se indica que no es accesible tras dos comprobaciones consecutivas fallidas.
+
 ## Avisos de escritorio
 
 Con una sesión iniciada y el chat de Malva cargado, el servidor compatible puede avisarte en la bandeja de Windows de una votación de recuerdos pendiente, incluso con la ventana oculta. El aviso no incluye el texto del recuerdo, cuentas ni otros datos de la conversación. Al pulsarlo se abre **Relación con Malva** en la propia aplicación. Windows puede silenciar estos avisos según sus ajustes de notificaciones.
@@ -25,6 +27,8 @@ Para los mensajes nuevos, la app compatible puede mostrar el nombre del chat, qu
 ## Ventana y retrato
 
 La app recuerda por equipo dónde se cerró la ventana, su tamaño y si estaba maximizada. Cuando una actualización se instala desde una versión compatible, Malva vuelve a abrir la ventana en esa misma posición; el arranque con Windows sigue quedando en la bandeja. Si desconectas un monitor, la ventana vuelve a una pantalla disponible.
+
+Al reiniciar la aplicación, la primera carga busca la interfaz actual del servidor sin usar la caché antigua ni borrar el inicio de sesión o el almacenamiento local. Cerrar solo la ventana la oculta; no reinicia Malva. Si una actualización empieza desde una versión compatible y la ventana está oculta o minimizada al terminar la descarga, la nueva versión arranca en la bandeja.
 
 El retrato se sincroniza desde el servidor solo con una sesión de Lyrael iniciada. Se aplica al acceso de Inicio, la ventana, la barra de tareas y la bandeja, no al icono del archivo descargado. Si no hay retrato, se usa el icono predeterminado. La consulta se repite cada 30 segundos sin subir el retrato. Solo se conserva en tu perfil de Windows la copia reducida necesaria para el icono de Inicio.
 

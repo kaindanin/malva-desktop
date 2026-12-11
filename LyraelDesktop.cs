@@ -30,7 +30,7 @@ internal sealed class LyraelDesktop : ApplicationContext
     TimeSpan? voteBalloon;
     readonly Queue<string> activity = new Queue<string>();
     Uri server;
-    bool? lastHealth;
+    readonly ServerReachability reachability=new ServerReachability();
     int checking;
     bool configuring,updating,showingConsent,disposed;
     string savedPalette;
@@ -40,7 +40,8 @@ internal sealed class LyraelDesktop : ApplicationContext
     [STAThread]
     static int Main(string[] args)
     {
-        if(args.Length==2 && args[0]=="--apply-update")return LyraelUpdate.Apply(args[1]);
+        if((args.Length==2 || (args.Length==3 && args[2]=="--tray")) && args[0]=="--apply-update")
+            return LyraelUpdate.Apply(args[1],args.Length==3);
         if(args.Length==1 && args[0]=="--self-test"){
             return AppFor("lyrael-local:open-notepad")=="notepad.exe" &&
                    AppFor("lyrael-local:open-calculator")=="calc.exe" &&
@@ -49,7 +50,7 @@ internal sealed class LyraelDesktop : ApplicationContext
                    SafeOrigin("http://127.0.0.1:18063/gui/") &&
                    SafeOrigin(DefaultUrl) && !SafeOrigin("https://example.net/gui/") &&
                    !SafeOrigin("https://lyrael.example.ts.net/gui/..") &&
-                   SafeOrigin("https://lyrael.example.ts.net/gui/") && LyraelUpdate.SelfTest() && WindowPlacement.SelfTest() && MemoryVoteNotice.SelfTest() && ChatNotice.SelfTest() ? 0 : 1;
+                   SafeOrigin("https://lyrael.example.ts.net/gui/") && LyraelUpdate.SelfTest() && WindowPlacement.SelfTest() && MemoryVoteNotice.SelfTest() && ChatNotice.SelfTest() && ServerReachability.SelfTest() ? 0 : 1;
         }
         SetCurrentProcessExplicitAppUserModelID("Kaindanin.LyraelDesktop");
         EmbeddedBrowser.Register();
@@ -161,7 +162,7 @@ internal sealed class LyraelDesktop : ApplicationContext
                     if(updating || configuring || showingConsent){error="Ya hay una operación de escritorio en curso.";break;}
                     updating=true;
                     try{
-                        if(await LyraelUpdate.OfferAsync(SettingsOwner())){
+                        if(await LyraelUpdate.OfferAsync(SettingsOwner(),()=>chat==null || chat.StartHiddenAfterUpdate)){
                             // Apply waits for this process to exit before opening the new window.
                             if(chat!=null)chat.SavePosition();
                             ExitThread();
@@ -282,7 +283,7 @@ internal sealed class LyraelDesktop : ApplicationContext
 
     DesktopState State()
     {
-        return new DesktopState{server=server.AbsoluteUri,status=lastHealth.HasValue?(lastHealth.Value?"online":"offline"):"checking",
+        return new DesktopState{server=server.AbsoluteUri,status=reachability.Status,
             version=DesktopVersion(),startup=IsAutorun(),localActions=ActionsOn(),activity=activity.ToArray()};
     }
 
@@ -348,7 +349,7 @@ internal sealed class LyraelDesktop : ApplicationContext
                 server=next;
                 voteBalloon=null;
                 if(chatPopup!=null)chatPopup.Close();
-                lastHealth=null;
+                reachability.Reset();
                 form.DialogResult=DialogResult.OK;
             };
             form.Controls.AddRange(new Control[]{label,input,ok,cancel});
@@ -388,19 +389,13 @@ internal sealed class LyraelDesktop : ApplicationContext
     async void Check(){
         if(Interlocked.Exchange(ref checking,1)!=0)return;
         var checkedServer=server;
-        bool online=false;
-        try{
-            using(var client=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(5)}){
-                using(var response=await client.GetAsync(new Uri(checkedServer,"/health")))online=response.IsSuccessStatusCode;
-            }
-        }catch(Exception){}
+        bool online=await ServerReachability.ProbeAsync(checkedServer);
         Interlocked.Exchange(ref checking,0);
         if(disposed)return;
         if(checkedServer!=server){Check();return;}
-        if(lastHealth!=online){
-            Record(online?"Servidor conectado":"Servidor no accesible",lastHealth.HasValue);
-            lastHealth=online;
-        }
+        bool previouslyKnown=reachability.Stable.HasValue;
+        if(reachability.Observe(online))
+            Record(online?"Web de Malva accesible":"No se puede acceder a la web de Malva",previouslyKnown);
     }
     static bool IsAutorun(){
         using(var key=Registry.CurrentUser.OpenSubKey(RunKey))return key!=null&&key.GetValue("LyraelDesktop")!=null;

@@ -113,7 +113,7 @@ internal static class LyraelUpdate
     static Process Run(string path,string flags)
     { return Process.Start(new ProcessStartInfo(path,flags){UseShellExecute=false,CreateNoWindow=true}); }
 
-    internal static async Task<bool> OfferAsync(IWin32Window owner=null)
+    internal static async Task<bool> OfferAsync(IWin32Window owner=null,Func<bool> startHidden=null)
     {
         using(var client=NewClient()){
             client.MaxResponseContentBufferSize=MaxMetadata;
@@ -156,7 +156,10 @@ internal static class LyraelUpdate
                 string helper=Path.Combine(stage,"apply.exe");
                 File.Copy(target,helper);
                 File.WriteAllText(Path.Combine(stage,"verified.sha256"),update.Hash,Encoding.ASCII);
-                using(var child=Run(helper,"--apply-update "+Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture))) {
+                bool resumeInTray=startHidden!=null && startHidden();
+                string helperArguments="--apply-update "+Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture)+
+                    (resumeInTray?" --tray":"");
+                using(var child=Run(helper,helperArguments)) {
                     if(child==null)throw new IOException("No se pudo iniciar el actualizador local.");
                 }
                 return true;
@@ -170,7 +173,7 @@ internal static class LyraelUpdate
         }
     }
 
-    internal static int Apply(string pid)
+    internal static int Apply(string pid,bool startHidden=false)
     {
         string helper=Application.ExecutablePath;
         string stage=Path.GetDirectoryName(helper);
@@ -199,9 +202,9 @@ internal static class LyraelUpdate
             }
             File.Replace(candidate,target,previous);
             swapped=true;
-            // Only Windows autorun uses --tray. An update was requested in the
-            // interface; launch normally to reopen with the saved placement.
-            using(var launched=Run(target,"")){
+            // The updater never clears the WebView2 profile. The new executable
+            // loads the current web interface on its first GUI navigation.
+            using(var launched=Run(target,startHidden?"--tray":"")){
                 if(launched==null || launched.WaitForExit(700))throw new IOException();
             }
             try { File.Delete(hashFile); } catch (IOException) {} catch (UnauthorizedAccessException) {}
@@ -209,10 +212,10 @@ internal static class LyraelUpdate
             return 0;
         }catch(Exception){
             if(swapped){
-                try{File.Replace(previous,target,null);using(var restored=Run(target,"")){}}
+                try{File.Replace(previous,target,null);using(var restored=Run(target,startHidden?"--tray":"")){}}
                 catch(Exception){}
             } else {
-                try{using(var restarted=Run(target,"")){}}catch(Exception){}
+                try{using(var restarted=Run(target,startHidden?"--tray":"")){}}catch(Exception){}
             }
             MessageBox.Show("No se pudo completar la actualización. Si Malva no vuelve a abrirse, vuelve a iniciarla desde el acceso habitual.","Malva");
             return 1;

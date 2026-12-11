@@ -93,10 +93,12 @@ setInterval(async()=>{
 
     [STAThread] static int Main(string[] args)
     {
-        if(args.Length!=2)return 2;
+        bool child=args.Length==4 && args[0]=="--restart-test";
+        if(args.Length!=2 && !child)return 2;
         EmbeddedBrowser.Register();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if(child)return DesktopRestartTest.Child(new Uri(args[1]),args[2],args[3]);
         var uri=new Uri(args[0]);
         var profile=args[1];
         red=FakePortrait(Color.DarkRed);blue=FakePortrait(Color.Blue);
@@ -106,7 +108,7 @@ setInterval(async()=>{
             ThreadPool.QueueUserWorkItem(delegate{Serve();});
             using(var form=new Form{Text="Lyrael QA - data ficticia",Size=new Size(260,100),ShowInTaskbar=false}){
                 form.Shown+=async delegate{
-                    try{await Verify(uri,profile);exitCode=0;}
+                    try{await Verify(uri,profile);await DesktopRestartTest.Verify(profile);exitCode=0;}
                     catch(Exception ex){Console.Error.WriteLine(ex.ToString());}
                     finally{form.Close();}
                 };
@@ -164,7 +166,7 @@ setInterval(async()=>{
                         }
                     }else if(path=="/gui/" && unavailable){
                         output.StatusCode=503;
-                    }else if(path=="/gui/"||path=="/health"){
+                    }else if(path=="/gui/"||path=="/gui/manifest.webmanifest"){
                         output.ContentType="text/html; charset=utf-8";
                         if(path=="/gui/"){
                             Interlocked.Increment(ref seenGui);
