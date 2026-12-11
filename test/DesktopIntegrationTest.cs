@@ -401,6 +401,7 @@ setInterval(async()=>{
             await chat.Initialize();
             await Require(()=>seenGui>0 && lastIcon.R>100 && lastIcon.B<30,"real embedded WebView2 chat using authenticated portrait");
             CheckShortcut(chat.Icon,profile);
+            await DesktopDpiTest.Verify(chat);
             await Require(()=>desktopResults.Count>=10 && servedFrame>0,"real SPA WebView bridge replies to exact native settings and notification requests");
             var ids=new[]{"account-theme","get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1","vote-1","chat-1"};
             if(!ids.OrderBy(x=>x).SequenceEqual(desktopCalls.OrderBy(x=>x)) || desktopResults.Any(x=>!x.Contains("malva-desktop-result")) ||

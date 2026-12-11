@@ -46,10 +46,11 @@ foreach($document in @('LICENSE.txt','NOTICE.txt')){
     $resources += "/resource:$license,Lyrael.WebView2.$document"
 }
 $sources = @('LyraelDesktop.cs','LyraelUpdate.cs','LyraelChatWindow.cs','WindowPlacement.cs','EmbeddedBrowser.cs','WindowsBrandIcon.cs','DesktopBridge.cs','DesktopTrayMenu.cs','DesktopSettingsDialog.cs','ChatNotification.cs','ServerReachability.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
+$manifest = Join-Path $PSScriptRoot 'MalvaDesktop.manifest'
 $tmp = Join-Path $output ("MalvaDesktop-version-" + [Guid]::NewGuid().ToString('N') + '.cs')
 try {
     [IO.File]::WriteAllText($tmp, ('[assembly: System.Reflection.AssemblyVersion("' + $Version + '.0")][assembly: System.Reflection.AssemblyFileVersion("' + $Version + '.0")]'))
-    & $compiler /nologo /target:winexe /codepage:65001 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/out:$exe" @references @resources @sources $tmp
+    & $compiler /nologo /target:winexe "/win32manifest:$manifest" /codepage:65001 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/out:$exe" @references @resources @sources $tmp
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar Malva Desktop.' }
     $test = Start-Process -FilePath $exe -ArgumentList '--self-test' -WindowStyle Hidden -PassThru -Wait
     if ($test.ExitCode -ne 0) { throw 'Malva Desktop no superó su comprobación de inicio.' }
@@ -58,7 +59,7 @@ try {
         $qaExe = Join-Path $output 'desktop-qa.exe'
         $qaProfile = Join-Path $output ("qa-profile-"+[Guid]::NewGuid().ToString('N'))
         $null = New-Item -ItemType Directory -Path $qaProfile
-        & $compiler /nologo /target:exe /main:DesktopIntegrationTest /r:Microsoft.CSharp.dll /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/out:$qaExe" @references @resources @sources $tmp (Join-Path $PSScriptRoot 'test\DesktopIntegrationTest.cs') (Join-Path $PSScriptRoot 'test\DesktopRestartTest.cs')
+        & $compiler /nologo /target:exe "/win32manifest:$manifest" /main:DesktopIntegrationTest /r:Microsoft.CSharp.dll /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/out:$qaExe" @references @resources @sources $tmp (Join-Path $PSScriptRoot 'test\DesktopIntegrationTest.cs') (Join-Path $PSScriptRoot 'test\DesktopRestartTest.cs') (Join-Path $PSScriptRoot 'test\DesktopDpiTest.cs')
         if($LASTEXITCODE -ne 0){throw 'No se pudo compilar el ensayo.'}
         $sock=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
         $sock.Start()

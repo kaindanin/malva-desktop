@@ -34,7 +34,7 @@ Al reiniciar la aplicación, la primera carga busca la interfaz actual del servi
 
 El retrato se sincroniza desde el servidor solo con una sesión de Lyrael iniciada. Se aplica al acceso de Inicio, la ventana, la barra de tareas y la bandeja, no al icono del archivo descargado. Si no hay retrato, se usa el icono predeterminado. La consulta se repite cada 30 segundos sin subir el retrato. Solo se conserva en tu perfil de Windows la copia reducida necesaria para el icono de Inicio.
 
-La ventana usa Microsoft Edge WebView2 Runtime, incluido normalmente en Windows 11 y disponible por separado para Windows 10. Tiene su propio perfil: el primer uso puede pedir un nuevo inicio de sesión, sin perder chats. No carga extensiones del navegador personal.
+La ventana usa Microsoft Edge WebView2 Runtime, incluido normalmente en Windows 11 y disponible por separado para Windows 10. Detecta el escalado de cada pantalla y dibuja la interfaz a esa resolución sin ampliar una imagen ni cambiar el zoom de la web. Tiene su propio perfil: el primer uso puede pedir un nuevo inicio de sesión, sin perder chats. No carga extensiones del navegador personal.
 
 ## Actualizaciones
 
