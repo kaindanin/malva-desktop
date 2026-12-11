@@ -301,6 +301,27 @@ setInterval(async()=>{
             startup=r.Value,localActions=false,activity=new[]{"fixture activity"}}});
     }
 
+
+    static void CheckCaption(LyraelChatWindow window,string expectedBg,string expectedText)
+    {
+        if(!window.MinimizeBox || !window.MaximizeBox || !window.ControlBox ||
+           window.FormBorderStyle!=FormBorderStyle.Sizable)
+            throw new Exception("Native caption controls or sizing behavior were removed");
+        if(SystemInformation.HighContrast)return;
+        Color bg,fg;
+        if(!TrayPalette.TryColor(expectedBg,out bg) || !TrayPalette.TryColor(expectedText,out fg) ||
+           window.BackColor.ToArgb()!=bg.ToArgb())
+            throw new Exception("Window surface did not follow the web palette: "+window.BackColor+" expected "+expectedBg);
+        using(var version=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")){
+            int build;
+            if(version==null || !Int32.TryParse(version.GetValue("CurrentBuildNumber") as string,out build) || build<22000)return;
+        }
+        // Win11 documents these colors as set-only. Check the actual return
+        // codes recorded by the form when Windows accepted the theme.
+        if(!window.UsesAppCaption)
+            throw new Exception("Windows 11 did not accept the app's caption colors.");
+    }
+
     static async Task TestLegacyTransition(Uri origin,string profile,WindowPlacement placement)
     {
         legacy=true;
@@ -323,6 +344,7 @@ setInterval(async()=>{
             compat.Present();
             await compat.Initialize();
             await Require(()=>colors.Any(x=>x=="light|#ffffff|#09090b|#ebebeb|#e4e4e7"),"legacy web sampled its light CSS with alpha compositing");
+            CheckCaption(compat,"#ffffff","#09090b");
             var entry=(Button)compat.Controls.Find("DesktopCompatibilitySettings",true)[0];
             if(!entry.Visible)throw new Exception("Legacy web lost its native fallback");
             entry.PerformClick();
@@ -336,6 +358,7 @@ setInterval(async()=>{
             legacyMode=1;
             await Require(()=>colors.Any(x=>x.StartsWith("dark|#121214|#ededef|#27") && x.EndsWith("|#18181b")),
                 "legacy theme switched to dark in the same live document");
+            CheckCaption(compat,"#121214","#ededef");
             if(!entry.Visible)throw new Exception("A theme sample falsely hid the legacy controls");
             legacyMode=2;
             var installed=typeof(LyraelDesktop).Assembly.GetName().Version.ToString(3);
@@ -346,6 +369,8 @@ setInterval(async()=>{
             legacyMode=3;
             await Require(()=>!entry.Visible && colors.Any(x=>x.StartsWith("dark|#131517|#efeff1|")),
                 "real compatible handshake hid legacy controls and used explicit theme");
+            CheckCaption(compat,"#131517","#efeff1");
+            Console.WriteLine("Passed: real native caption follows live light, dark and custom web palettes");
             legacyMode=4;
             var count=colors.Count;
             await Task.Delay(700);

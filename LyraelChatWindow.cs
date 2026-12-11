@@ -32,6 +32,8 @@ internal sealed class LyraelChatWindow : Form
     readonly bool hasFallback;
     string legacyThemeToken;
     bool modernTheme;
+    TrayPalette windowPalette;
+    internal bool UsesAppCaption {get;private set;}
     readonly Func<DesktopRequest,Task<DesktopResult>> desktop;
     int bridgeDocument;
     readonly Timer iconTimer;
@@ -96,6 +98,34 @@ internal sealed class LyraelChatWindow : Form
         };
         iconTimer=new Timer{Interval=pollingMs};
         iconTimer.Tick+=async delegate{await RefreshPortrait();};
+    }
+
+    internal void UsePalette(TrayPalette palette)
+    {
+        windowPalette=palette;
+        RefreshWindowChrome();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        RefreshWindowChrome();
+    }
+
+    protected override void OnSystemColorsChanged(EventArgs e)
+    {
+        base.OnSystemColorsChanged(e);
+        RefreshWindowChrome();
+    }
+
+    void RefreshWindowChrome()
+    {
+        if(!IsHandleCreated || IsDisposed)return;
+        var palette=windowPalette??TrayPalette.Fallback();
+        bool contrast=SystemInformation.HighContrast;
+        UsesAppCaption=NativeWindowChrome.Apply(Handle,palette,contrast);
+        BackColor=contrast?SystemColors.Window:palette.Background;
+        if(status!=null)status.ForeColor=contrast?SystemColors.WindowText:palette.Foreground;
     }
 
     internal void Present()
@@ -346,7 +376,10 @@ internal sealed class LyraelChatWindow : Form
                 if(request.Action!="get" && request.Action!="getUpdateStatus" && request.Action!="theme" &&
                    request.Action!=MemoryVoteNotice.Action && request.Action!=ChatNotice.Action && !Visible)return;
                 if(legacyPalette && (request.Id!=legacyThemeToken || modernTheme))return;
-                if(request.Action=="theme" && !legacyPalette)modernTheme=true;
+                if(request.Action=="theme"){
+                    if(!legacyPalette)modernTheme=true;
+                    UsePalette(request.Palette);
+                }
                 try{
                     var response=await desktop(request);
                     if(response==null || permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
@@ -464,5 +497,34 @@ internal sealed class LyraelChatWindow : Form
         SavePosition();
         permanent=true;iconTimer.Stop();iconTimer.Dispose();ApplyIcon(null,null);
         Dispose();
+    }
+}
+
+// Use Windows' real non-client frame. Dragging, keyboard access, hover,
+// Snap Layouts, the caption controls and their hit targets remain native.
+internal static class NativeWindowChrome
+{
+    const int DarkMode=20, LegacyDarkMode=19, Border=34, Caption=35, CaptionText=36;
+    const uint SystemDefault=0xffffffff;
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref uint value,int size);
+
+    static int Set(IntPtr hwnd,int attribute,uint value)
+    {return DwmSetWindowAttribute(hwnd,attribute,ref value,sizeof(uint));}
+
+    static uint ColorValue(Color color)
+    {return (uint)ColorTranslator.ToWin32(Color.FromArgb(color.R,color.G,color.B));}
+
+    internal static bool Apply(IntPtr hwnd,TrayPalette palette,bool highContrast)
+    {
+        try{
+            uint dark=(!highContrast && palette.Dark)?1u:0u;
+            if(Set(hwnd,DarkMode,dark)<0)Set(hwnd,LegacyDarkMode,dark);
+            // Exact app colors use the Win11 attributes. On older Windows the
+            // calls are safely ignored, leaving its light/dark native frame.
+            int caption=Set(hwnd,Caption,highContrast?SystemDefault:ColorValue(palette.Background));
+            int text=Set(hwnd,CaptionText,highContrast?SystemDefault:ColorValue(palette.Foreground));
+            Set(hwnd,Border,highContrast?SystemDefault:ColorValue(palette.Border));
+            return !highContrast && caption==0 && text==0;
+        }catch(DllNotFoundException){return false;}catch(EntryPointNotFoundException){return false;}
     }
 }

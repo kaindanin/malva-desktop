@@ -26,6 +26,8 @@ Para los mensajes nuevos, la app compatible puede mostrar el nombre del chat, qu
 
 ## Ventana y retrato
 
+En Windows 11, el marco de la ventana usa el fondo y el texto del tema de Malva, incluidos los cambios en directo. Los controles de minimizar, maximizar y cerrar siguen siendo los nativos, y Windows conserva sus opciones de acoplamiento. Los sistemas sin compatibilidad para esos colores y el modo de alto contraste mantienen el marco de Windows.
+
 La app recuerda por equipo dónde se cerró la ventana, su tamaño y si estaba maximizada. Cuando una actualización se instala desde una versión compatible, Malva vuelve a abrir la ventana en esa misma posición; el arranque con Windows sigue quedando en la bandeja. Si desconectas un monitor, la ventana vuelve a una pantalla disponible.
 
 Al reiniciar la aplicación, la primera carga busca la interfaz actual del servidor sin usar la caché antigua ni borrar el inicio de sesión o el almacenamiento local. Cerrar solo la ventana la oculta; no reinicia Malva. Si una actualización empieza desde una versión compatible y la ventana está oculta o minimizada al terminar la descarga, la nueva versión arranca en la bandeja.

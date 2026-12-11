@@ -105,6 +105,7 @@ internal sealed class LyraelDesktop : ApplicationContext
             setShortcutIcon: icon=>WindowsBrandIcon.Update(profileRoot,Application.ExecutablePath,icon),
             desktop:HandleDesktop,recover:Configure,showDesktopSettings:OpenDesktopSettings);
         chat=next;
+        next.UsePalette(TrayPalette.Decode(savedPalette));
         await next.Initialize();
     }
 
