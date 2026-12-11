@@ -8,6 +8,7 @@ internal sealed class DesktopRequest
 {
     internal string Id, Action, Revision;
     internal bool Value, CurrentChat;
+    internal LocalActionMode LocalMode;
     internal string Initials, ChatTitle, Sender, Preview;
     internal byte[] Avatar;
     internal TrayPalette Palette;
@@ -33,6 +34,9 @@ internal sealed class DesktopRequest
             if(result.Action=="setStartup" || result.Action=="setLocalActions"){
                 if(!fields.TryGetValue("value",out payload) || !(payload is bool))return null;
                 result.Value=(bool)payload;
+            }else if(result.Action==LocalActionConsent.SetMode){
+                if(!fields.TryGetValue("mode",out payload) ||
+                   !LocalActionConsent.TryParse(payload as string,out result.LocalMode))return null;
             }else if(result.Action==MemoryVoteNotice.Action){
                 if(!fields.TryGetValue("revision",out payload) || !MemoryVoteNotice.ValidRevision(payload as string))return null;
                 result.Revision=(string)payload;
@@ -180,6 +184,7 @@ internal sealed class DesktopState
     public string version{get;set;}
     public bool startup{get;set;}
     public bool localActions{get;set;}
+    public string localActionMode{get;set;}
     public string[] activity{get;set;}
 }
 

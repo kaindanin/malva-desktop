@@ -23,6 +23,8 @@ internal sealed class LyraelChatWindow : Form
     readonly string profileRoot;
     readonly Action<Icon> setIcon;
     readonly Action<string> runLocal;
+    readonly Action<string> runClickedLocal;
+    readonly string localClickToken=Guid.NewGuid().ToString("N");
     readonly Action<WindowPlacement> savePlacement;
     readonly WebView2 web;
     readonly Label status;
@@ -47,9 +49,11 @@ internal sealed class LyraelChatWindow : Form
 
     internal LyraelChatWindow(Uri origin,string profileRoot,Action<Icon> onIcon,Action<string> onLocal,
                               WindowPlacement starting=null,Action<WindowPlacement> store=null,int pollingMs=30000,Action<Icon> setShortcutIcon=null,
-                              Func<DesktopRequest,Task<DesktopResult>> desktop=null,Action recover=null,Action showDesktopSettings=null)
+                              Func<DesktopRequest,Task<DesktopResult>> desktop=null,Action recover=null,Action showDesktopSettings=null,
+                              Action<string> onClickedLocal=null)
     {
-        server=origin;this.profileRoot=profileRoot;setIcon=onIcon;runLocal=onLocal;savePlacement=store??(value=>value.Save());
+        server=origin;this.profileRoot=profileRoot;setIcon=onIcon;runLocal=onLocal;runClickedLocal=onClickedLocal;
+        savePlacement=store??(value=>value.Save());
         this.setShortcutIcon=setShortcutIcon??(_=>{});this.desktop=desktop;hasFallback=showDesktopSettings!=null;
         Text="Malva";
         Icon=SystemIcons.Application;
@@ -190,6 +194,12 @@ internal sealed class LyraelChatWindow : Form
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreHostObjectsAllowed=false;
             core.Settings.IsWebMessageEnabled=true;
+            if(runClickedLocal!=null){
+                try{await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    LocalActionConsent.ClickScript(localClickToken,server.GetLeftPart(UriPartial.Authority)));}
+                catch(Exception){/* Without the trusted click hook, protocol links still require confirmation. */}
+                if(permanent)return;
+            }
             core.NavigationStarting+=OnNavigation;
             core.NewWindowRequested+=OnNewWindow;
             core.LaunchingExternalUriScheme+=delegate(object s,CoreWebView2LaunchingExternalUriSchemeEventArgs e){
@@ -361,10 +371,22 @@ internal sealed class LyraelChatWindow : Form
 
     async void OnPageMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if(permanent || !SameOrigin(ParseUri(e.Source)) || !SameOrigin(web.Source))return;
+        var senderUri=ParseUri(e.Source);
+        if(permanent || !SameOrigin(senderUri) || !SameOrigin(web.Source))return;
+        if(runClickedLocal!=null && senderUri.AbsolutePath.TrimEnd('/')=="/gui"){
+            var intent=LocalActionConsent.ReadClick(e.WebMessageAsJson,localClickToken);
+            if(intent!=null){
+                int document=bridgeDocument;
+                await Task.Yield(); // Leave WebView2's callback before showing any native confirmation.
+                if(!permanent && bridgeDocument==document && Visible && WindowState!=FormWindowState.Minimized &&
+                   SameOrigin(web.Source) && web.Source.AbsolutePath.TrimEnd('/')=="/gui")
+                    runClickedLocal(intent);
+                return;
+            }
+        }
         if(desktop!=null){
             var request=DesktopRequest.Read(e.WebMessageAsJson);
-            if(request!=null && DesktopPage(ParseUri(e.Source),"theme")){
+            if(request!=null && DesktopPage(senderUri,"theme")){
                 int document=bridgeDocument;
                 bool legacyPalette=request.Action=="theme" && request.Id.StartsWith(LegacyWebPalette.Prefix,StringComparison.Ordinal);
                 // Wait for any queued SPA SourceChanged event, and leave the WebView2 callback before modal dialogs.
@@ -373,6 +395,7 @@ internal sealed class LyraelChatWindow : Form
                 if(!DesktopPage(web.Source,request.Action) && DesktopPage(web.Source,"theme"))
                     await Task.Delay(60); // The renderer can post just before SourceChanged after history.pushState.
                 if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
+                if(request.Action==LocalActionConsent.SetMode && web.Source.AbsolutePath.TrimEnd('/')!="/gui/settings")return;
                 if(request.Action!="get" && request.Action!="getUpdateStatus" && request.Action!="theme" &&
                    request.Action!=MemoryVoteNotice.Action && request.Action!=ChatNotice.Action && !Visible)return;
                 if(legacyPalette && (request.Id!=legacyThemeToken || modernTheme))return;

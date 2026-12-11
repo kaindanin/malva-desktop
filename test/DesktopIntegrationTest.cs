@@ -38,6 +38,7 @@ internal static class DesktopIntegrationTest
        send('reject-chat-bad-png','notifyChatMessage',{revision:'a'.repeat(64),current:false,avatar:'data:image/png;base64,AAAA'});
        send('reject-account-get','get');
        send('reject-account-update-status','getUpdateStatus');
+       send('reject-account-local-mode','setLocalActionMode',{mode:'direct'});
        setTimeout(()=>{
        history.pushState(null,'','/gui/settings/?desktop=1');
        send('get-1','get');
@@ -47,6 +48,8 @@ internal static class DesktopIntegrationTest
        send('update-1','checkUpdate');
        send('startup-1','setStartup',{value:true});
        send('actions-1','setLocalActions',{value:false});
+       send('local-mode-1','setLocalActionMode',{mode:'ask'});
+       send('reject-local-mode','setLocalActionMode',{mode:true});
        send('reject-command','launch',{value:true});
        send('reject-url','configure',{url:'https://example.net/'});
        send('reject-executable','checkUpdate',{executable:'calc.exe'});
@@ -295,6 +298,7 @@ setInterval(async()=>{
     static Task<DesktopResult> Capture(DesktopRequest r)
     {
         desktopCalls.Add(r.Id);
+        if(r.Id=="local-mode-1" && r.LocalMode!=LocalActionMode.Ask)throw new Exception("Invalid supported local-mode payload");
         if(r.Palette!=null && r.Id!="account-theme")desktopPalettes.Add(r.Palette.Encode());
         return Task.FromResult(new DesktopResult{id=r.Id,ok=true,state=new DesktopState{
             server="http://127.0.0.1/fixture",status="online",version="0.1.5",
@@ -352,6 +356,15 @@ setInterval(async()=>{
                 ((CheckBox)fallback.Controls.Find("StartWithWindows",true)[0]).Checked &&
                 ((TextBox)fallback.Controls.Find("DesktopActivity",true)[0]).Text.Contains("isolated activity"),
                 "native-only desktop fallback opened with actual controls and current state");
+            var local=(ComboBox)fallback.Controls.Find("LocalActionMode",true)[0];
+            if(local.Items.Count!=3 || local.SelectedIndex!=0 ||
+               !local.Items[2].ToString().StartsWith("Abrir sin preguntar"))throw new Exception("Local consent options missing");
+            local.SelectedIndex=2;
+            typeof(ComboBox).GetMethod("OnSelectionChangeCommitted",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)
+                .Invoke(local,new object[]{EventArgs.Empty});
+            await Require(()=>requests.Contains(LocalActionConsent.SetMode) && local.SelectedIndex==0,
+                "native consent selector sends requested mode and restores the host-reported choice");
             ((Button)fallback.Controls.Find("CheckForUpdate",true)[0]).PerformClick();
             if(!requests.Contains("checkUpdate"))throw new Exception("Legacy fallback did not dispatch native updater");
             fallback.Close();
@@ -403,7 +416,7 @@ setInterval(async()=>{
             CheckShortcut(chat.Icon,profile);
             await DesktopDpiTest.Verify(chat);
             await Require(()=>desktopResults.Count>=10 && servedFrame>0,"real SPA WebView bridge replies to exact native settings and notification requests");
-            var ids=new[]{"account-theme","get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1","vote-1","chat-1"};
+            var ids=new[]{"account-theme","get-1","theme-light","theme-dark","configure-1","update-1","startup-1","actions-1","local-mode-1","vote-1","chat-1"};
             if(!ids.OrderBy(x=>x).SequenceEqual(desktopCalls.OrderBy(x=>x)) || desktopResults.Any(x=>!x.Contains("malva-desktop-result")) ||
                !desktopResults.Any(x=>x.Contains("fixture activity") && x.Contains("0.1.5") && x.Contains("online")))
                 throw new Exception("Unexpected dispatch, denied request, or state payload");

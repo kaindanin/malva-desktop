@@ -7,7 +7,8 @@ internal sealed class DesktopSettingsDialog : Form
 {
     readonly Func<DesktopRequest,Task<DesktopResult>> dispatch;
     readonly Label server,status,version,notice;
-    readonly CheckBox startup,localActions;
+    readonly CheckBox startup;
+    readonly ComboBox localActions;
     readonly TextBox activity;
     readonly Button configure,update;
     readonly Timer monitor;
@@ -40,8 +41,12 @@ internal sealed class DesktopSettingsDialog : Form
         actions.Controls.AddRange(new Control[]{configure,update});
         rows.Controls.Add(actions,0,3);
         startup=new CheckBox{Name="StartWithWindows",Text="Abrir Malva al iniciar sesión en Windows",AutoSize=true,Enabled=false};
-        localActions=new CheckBox{Name="AllowLocalActions",Text="Permitir acciones locales",AutoSize=true,Enabled=false};
-        rows.Controls.Add(startup,0,4);rows.Controls.Add(localActions,0,5);
+        rows.Controls.Add(startup,0,4);
+        var localLabel=Info(rows,"LocalActionsLabel",5);localLabel.Text="Acciones locales";
+        localActions=new ComboBox{Name="LocalActionMode",AccessibleName=localLabel.Text,DropDownStyle=ComboBoxStyle.DropDownList,
+            Anchor=AnchorStyles.Left|AnchorStyles.Right,Enabled=false};
+        localActions.Items.AddRange(new[]{ "Desactivadas","Preguntar antes de abrir","Abrir sin preguntar al pulsar el botón" });
+        rows.Controls.Add(localActions,0,6);
         var activityLabel=Info(rows,"ActivityLabel",7);activityLabel.Text="Actividad de este equipo";
         activity=new TextBox{Name="DesktopActivity",AccessibleName=activityLabel.Text,Dock=DockStyle.Fill,ReadOnly=true,
             ScrollBars=ScrollBars.Vertical,Multiline=true,TabStop=true};
@@ -55,7 +60,9 @@ internal sealed class DesktopSettingsDialog : Form
         configure.Click+=async delegate{await Send("configure");};
         update.Click+=async delegate{await Send("checkUpdate");};
         startup.Click+=async delegate{await Send("setStartup",startup.Checked);};
-        localActions.Click+=async delegate{await Send("setLocalActions",localActions.Checked);};
+        localActions.SelectionChangeCommitted+=async delegate{
+            if(localActions.SelectedIndex>=0)await Send(LocalActionConsent.SetMode,mode:(LocalActionMode)localActions.SelectedIndex);
+        };
         monitor=new Timer{Interval=2000};
         monitor.Tick+=async delegate{await Send("get");};
         Shown+=async delegate{await Send("get");if(!IsDisposed)monitor.Start();};
@@ -67,7 +74,7 @@ internal sealed class DesktopSettingsDialog : Form
         rows.Controls.Add(label,0,row);return label;
     }
 
-    async Task Send(string action,bool value=false)
+    async Task Send(string action,bool value=false,LocalActionMode mode=LocalActionMode.Disabled)
     {
         if(running || IsDisposed)return;
         running=true;
@@ -77,7 +84,7 @@ internal sealed class DesktopSettingsDialog : Form
             SetControls(false);
         }
         try{
-            var reply=await dispatch(new DesktopRequest{Id=Guid.NewGuid().ToString("N"),Action=action,Value=value});
+            var reply=await dispatch(new DesktopRequest{Id=Guid.NewGuid().ToString("N"),Action=action,Value=value,LocalMode=mode});
             if(IsDisposed)return;
             if(reply!=null && reply.state!=null)RenderState(reply.state);
             if(interactive)notice.Text=reply==null?"La operación no respondió.":(reply.error??"");
@@ -98,7 +105,11 @@ internal sealed class DesktopSettingsDialog : Form
         server.Text="Servidor: "+state.server;
         status.Text="Conexión: "+(state.status=="online"?"Conectado":state.status=="offline"?"No accesible":"Comprobando…");
         version.Text="Versión: "+state.version;
-        startup.Checked=state.startup;localActions.Checked=state.localActions;
+        startup.Checked=state.startup;
+        LocalActionMode mode;
+        if(!LocalActionConsent.TryParse(state.localActionMode,out mode))
+            mode=state.localActionMode==null && state.localActions?LocalActionMode.Ask:LocalActionMode.Disabled;
+        localActions.SelectedIndex=(int)mode;
         var next=state.activity!=null && state.activity.Length>0?String.Join(Environment.NewLine,state.activity):"No hay actividad todavía.";
         if(activity.Text!=next)activity.Text=next;
     }

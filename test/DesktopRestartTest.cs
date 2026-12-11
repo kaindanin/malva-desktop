@@ -117,30 +117,37 @@ self.addEventListener('fetch',ev=>{
         var profile=Path.Combine(root,"local-links-real-webview");
         Directory.CreateDirectory(profile);
         var actions=new List<string>();
+        var clickedActions=new List<string>();
         var normal=Screen.PrimaryScreen.WorkingArea;
         using(var chat=new LyraelChatWindow(new Uri(server,"/gui/"),profile,_=>{},value=>actions.Add(value),
-                new WindowPlacement(normal,false),_=>{})){
+                new WindowPlacement(normal,false),_=>{},onClickedLocal:value=>clickedActions.Add(value))){
             try{
                 chat.Present();await chat.Initialize();
                 for(int i=0;i<80 && Count("local-links-ready|missing")==0;i++)await Task.Delay(100);
-                Assert(Count("local-links-ready|missing")==1 && actions.Count==0,"A synthetic click without a gesture must not dispatch");
+                Assert(Count("local-links-ready|missing")==1 && actions.Count==0 && clickedActions.Count==0,
+                    "A synthetic click or an unverified message must not launch");
                 var web=FindWebView(chat);
                 Assert(web!=null,"Fixture WebView must be available");
                 await PressLink(web,20,61);
                 await Task.Delay(250);
-                Assert(actions.Count==0,"A suffix must not dispatch: "+String.Join(", ",actions));
+                Assert(actions.Count==0 && clickedActions.Count==0,"A suffix must not dispatch: "+String.Join(", ",actions));
                 Assert(foreignFrameVisits==1 && Count("foreign-frame-executed|missing")==1,"Foreign loopback frame loaded for the origin test");
                 await PressLink(web,26,133);
                 for(int i=0;i<25 && Count("foreign-clicked|missing")==0;i++)await Task.Delay(100);
-                Assert(actions.Count==0 && Count("foreign-clicked|missing")==1,
+                Assert(actions.Count==0 && clickedActions.Count==0 && Count("foreign-clicked|missing")==1,
                     "A real click in a foreign embedded origin must not dispatch: "+String.Join(", ",actions));
                 await PressLink(web,20,16);
-                for(int i=0;i<25 && actions.Count==0;i++)await Task.Delay(100);
+                for(int i=0;i<25 && clickedActions.Count==0;i++)await Task.Delay(100);
                 await PressLink(web,20,218);
-                for(int i=0;i<25 && actions.Count<2;i++)await Task.Delay(100);
-                Assert(actions.SequenceEqual(new[]{"lyrael-local:open-calculator","lyrael-local:open-notepad"}),
-                    "Real clicks on the two same-origin, exact action links must each dispatch once: "+String.Join(", ",actions));
-                Console.WriteLine("Passed: actual same-origin WebView click invokes a synthetic local action delegate; suffix, foreign frame and no-gesture attempts are rejected");
+                for(int i=0;i<25 && clickedActions.Count<2;i++)await Task.Delay(100);
+                Assert(actions.Count==0 && clickedActions.SequenceEqual(new[]{"lyrael-local:open-calculator","lyrael-local:open-notepad"}),
+                    "Matching clicks must use the trusted path once each; direct: "+String.Join(", ",clickedActions)+
+                    "; fallback: "+String.Join(", ",actions)+"; foreground: "+chat.IsForegroundChat());
+                await PressLink(web,20,263);
+                for(int i=0;i<25 && actions.Count==0;i++)await Task.Delay(100);
+                Assert(actions.SequenceEqual(new[]{"lyrael-local:open-calculator"}) && clickedActions.Count==2,
+                    "Unmarked older links still use the confirmation path");
+                Console.WriteLine("Passed: real click on each exact marked link uses the direct-capable path once; old links still confirm and other requests do not launch");
             }finally{chat.ClosePermanently();}
         }
     }
@@ -195,7 +202,7 @@ self.addEventListener('fetch',ev=>{
                     }
                     if(path=="/qa-foreign-frame"){
                         Interlocked.Increment(ref foreignFrameVisits);
-                        Send(reply,"<a id='foreign' target='_blank' href='lyrael-local:open-notepad'>Foreign frame</a>"+
+                        Send(reply,"<a id='foreign' data-malva-local-action target='_blank' href='lyrael-local:open-notepad'>Foreign frame</a>"+
                             "<script>fetch('/qa-report',{method:'POST',body:'foreign-frame-executed'});"+
                             "document.querySelector('#foreign').addEventListener('click',e=>"+
                             "fetch('/qa-report',{method:'POST',body:e.isTrusted?'foreign-clicked':'foreign-untrusted',keepalive:true}));</script>",
@@ -204,12 +211,15 @@ self.addEventListener('fetch',ev=>{
                     if(path=="/gui/"){
                         if(localActionFixture){
                             var body="<!doctype html><style>body{margin:0}a,iframe{position:absolute;left:8px;width:210px;height:32px}iframe{top:116px}</style>"+
-                                "<a href='lyrael-local:open-calculator' style='top:8px'>Allowed fixture</a>"+
-                                "<a href='lyrael-local:open-calculator?file=x' style='top:53px'>Rejected suffix</a>"+
+                                "<a data-malva-local-action href='lyrael-local:open-calculator' style='top:8px'>Allowed fixture</a>"+
+                                "<a data-malva-local-action href='lyrael-local:open-calculator?file=x' style='top:53px'>Rejected suffix</a>"+
                                 "<iframe src='http://localhost:"+request.Url.Port+"/qa-foreign-frame'></iframe>"+
-                                "<a id='without-gesture' href='lyrael-local:open-notepad' style='top:165px'>Automatic</a>"+
-                                "<a href='lyrael-local:open-notepad' style='top:210px'>Second allowed fixture</a>"+
-                                "<script>window.onload=()=>{document.querySelector('#without-gesture').click();fetch('/qa-report',{method:'POST',body:'local-links-ready'});}</script>";
+                                "<a data-malva-local-action id='without-gesture' href='lyrael-local:open-notepad' style='top:165px'>Automatic</a>"+
+                                "<a data-malva-local-action href='lyrael-local:open-notepad' style='top:210px'>Second allowed fixture</a>"+
+                                "<a href='lyrael-local:open-calculator' style='top:255px'>Older fixture</a>"+
+                                "<script>window.onload=()=>{document.querySelector('#without-gesture').click();"+
+                                "chrome.webview.postMessage({kind:'malva-local-action-click',token:'unverified',intent:'lyrael-local:open-notepad'});"+
+                                "fetch('/qa-report',{method:'POST',body:'local-links-ready'});}</script>";
                             Send(reply,body,"text/html; charset=utf-8");continue;
                         }
                         if(request.HttpMethod=="HEAD"){

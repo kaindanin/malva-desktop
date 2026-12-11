@@ -45,7 +45,7 @@ foreach($document in @('LICENSE.txt','NOTICE.txt')){
     $license = Join-Path $sdk $document
     $resources += "/resource:$license,Lyrael.WebView2.$document"
 }
-$sources = @('LyraelDesktop.cs','LyraelUpdate.cs','LyraelChatWindow.cs','WindowPlacement.cs','EmbeddedBrowser.cs','WindowsBrandIcon.cs','DesktopBridge.cs','DesktopTrayMenu.cs','DesktopSettingsDialog.cs','ChatNotification.cs','ServerReachability.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
+$sources = @('LyraelDesktop.cs','LyraelUpdate.cs','LyraelChatWindow.cs','WindowPlacement.cs','EmbeddedBrowser.cs','WindowsBrandIcon.cs','DesktopBridge.cs','DesktopTrayMenu.cs','DesktopSettingsDialog.cs','ChatNotification.cs','ServerReachability.cs','LocalActionConsent.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
 $manifest = Join-Path $PSScriptRoot 'MalvaDesktop.manifest'
 $tmp = Join-Path $output ("MalvaDesktop-version-" + [Guid]::NewGuid().ToString('N') + '.cs')
 try {

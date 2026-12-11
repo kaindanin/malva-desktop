@@ -10,7 +10,9 @@ El cliente portátil puede usarse sin instalar. Para una instalación por usuari
 2. Ejecuta el MSI y abre **Malva** desde Inicio. Es un instalador por usuario y no está firmado. No instala el servidor ni el modelo.
 3. En otro PC necesitas poder acceder a tu servidor Malva. Si la web no abre, usa **Cambiar servidor** en la pantalla de recuperación e introduce la dirección de tu servidor terminada en `/gui/`. Si la web ya está abierta, la dirección se cambia desde **Configuración → Administración → Conexión de la aplicación de Windows** con una cuenta de administrador. No cambia la fuente de inferencia.
 
-El clic derecho en el icono de la bandeja ofrece únicamente **Salir** y sigue el tema claro u oscuro de Malva. El doble clic abre la ventana. En la web compatible, **Configuración → General** contiene el inicio con Windows y las acciones locales, y **Avanzado → Conexión** muestra el estado. Las acciones de Bloc de notas y Calculadora piden confirmación y no hay control remoto.
+El clic derecho en el icono de la bandeja ofrece únicamente **Salir** y sigue el tema claro u oscuro de Malva. El doble clic abre la ventana. En la aplicación, **Configuración → General → Aplicación de escritorio** contiene el inicio con Windows y las acciones locales y **Avanzado → Conexión** muestra el estado.
+
+Las acciones locales solo abren **Bloc de notas** o **Calculadora**. Se pueden dejar desactivadas, pedir confirmación cada vez o autorizar la apertura al pulsar su botón en el chat. La última opción requiere una confirmación explícita y solo se guarda en el usuario de Windows actual. Enviar el mensaje no abre nada y no hay control remoto. Los enlaces antiguos o externos nunca omiten la confirmación.
 
 El instalador coloca un acceso en Inicio y permite desinstalar desde Windows sin perder los ajustes. Si no quieres instalar, puedes usar `MalvaDesktop.exe` desde una carpeta que puedas modificar, sin cambiar el nombre del archivo. Si vienes de Lyrael Desktop, cierra su bandeja y usa el MSI de Malva una vez; no hace falta desinstalar primero.
 

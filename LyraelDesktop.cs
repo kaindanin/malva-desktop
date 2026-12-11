@@ -50,7 +50,7 @@ internal sealed class LyraelDesktop : ApplicationContext
                    SafeOrigin("http://127.0.0.1:18063/gui/") &&
                    SafeOrigin(DefaultUrl) && !SafeOrigin("https://example.net/gui/") &&
                    !SafeOrigin("https://lyrael.example.ts.net/gui/..") &&
-                   SafeOrigin("https://lyrael.example.ts.net/gui/") && LyraelUpdate.SelfTest() && WindowPlacement.SelfTest() && MemoryVoteNotice.SelfTest() && ChatNotice.SelfTest() && ServerReachability.SelfTest() ? 0 : 1;
+                   SafeOrigin("https://lyrael.example.ts.net/gui/") && LyraelUpdate.SelfTest() && WindowPlacement.SelfTest() && MemoryVoteNotice.SelfTest() && ChatNotice.SelfTest() && ServerReachability.SelfTest() && LocalActionConsent.SelfTest() ? 0 : 1;
         }
         SetCurrentProcessExplicitAppUserModelID("Kaindanin.LyraelDesktop");
         EmbeddedBrowser.Register();
@@ -103,7 +103,8 @@ internal sealed class LyraelDesktop : ApplicationContext
     async void CreateChat(){
         var next=new LyraelChatWindow(server,profileRoot,icon=>tray.Icon=icon,action=>LocalAction(action,this),
             setShortcutIcon: icon=>WindowsBrandIcon.Update(profileRoot,Application.ExecutablePath,icon),
-            desktop:HandleDesktop,recover:Configure,showDesktopSettings:OpenDesktopSettings);
+            desktop:HandleDesktop,recover:Configure,showDesktopSettings:OpenDesktopSettings,
+            onClickedLocal:action=>LocalAction(action,this,true));
         chat=next;
         next.UsePalette(TrayPalette.Decode(savedPalette));
         await next.Initialize();
@@ -185,11 +186,16 @@ internal sealed class LyraelDesktop : ApplicationContext
                     SetAutorun(request.Value);
                     break;
                 case "setLocalActions":
+                case LocalActionConsent.SetMode:
                     if(showingConsent || configuring || updating){error="Termina primero la otra operación de escritorio.";break;}
-                    if(request.Value && !ActionsOn() && !Confirm("Malva solo podrá abrir la Calculadora o el Bloc de notas y preguntará antes de abrirlos. ¿Activar?","Acciones locales de Malva")){
-                        error="No se han activado las acciones locales.";break;
-                    }
-                    using(var key=Registry.CurrentUser.CreateSubKey(Settings))key.SetValue("LocalActions",request.Value?1:0);
+                    var nextMode=request.Action==LocalActionConsent.SetMode ? request.LocalMode :
+                        (request.Value ? LocalActionMode.Ask : LocalActionMode.Disabled);
+                    var question=nextMode==LocalActionMode.Direct ?
+                        "¿Abrir la Calculadora o el Bloc de notas sin volver a preguntar al pulsar su botón en el chat de Malva?\n\nSolo se aplica a este equipo y nunca al enviar un mensaje." :
+                        "¿Permitir que Malva pida confirmación antes de abrir la Calculadora o el Bloc de notas en este equipo?";
+                    if(!LocalActionConsent.TryChange(ReadLocalMode(),nextMode,
+                        ()=>Confirm(question,"Acciones locales de Malva"),SaveLocalMode))
+                        error="No se ha cambiado el permiso de acciones locales.";
                     break;
             }
         }catch(Exception){error="No se pudo completar esa acción de escritorio.";}
@@ -284,8 +290,10 @@ internal sealed class LyraelDesktop : ApplicationContext
 
     DesktopState State()
     {
+        var localMode=ReadLocalMode();
         return new DesktopState{server=server.AbsoluteUri,status=reachability.Status,
-            version=DesktopVersion(),startup=IsAutorun(),localActions=ActionsOn(),activity=activity.ToArray()};
+            version=DesktopVersion(),startup=IsAutorun(),localActions=localMode!=LocalActionMode.Disabled,
+            localActionMode=LocalActionConsent.Name(localMode),activity=activity.ToArray()};
     }
 
     internal static string AppFor(string intent){
@@ -293,26 +301,38 @@ internal sealed class LyraelDesktop : ApplicationContext
         if(intent=="lyrael-local:open-calculator")return "calc.exe";
         return null;
     }
-    static bool ActionsOn(){
+    static LocalActionMode ReadLocalMode(){
         using(var key=Registry.CurrentUser.OpenSubKey(Settings))
-            return key!=null && Object.Equals(key.GetValue("LocalActions",0),1);
+            return LocalActionConsent.FromStored(key==null?null:key.GetValue(LocalActionConsent.RegistryName));
     }
-    static bool LocalAction(string intent,LyraelDesktop owner){
+    static void SaveLocalMode(LocalActionMode mode){
+        using(var key=Registry.CurrentUser.CreateSubKey(Settings))
+            key.SetValue(LocalActionConsent.RegistryName,(int)mode,RegistryValueKind.DWord);
+    }
+    static bool LocalAction(string intent,LyraelDesktop owner,bool clicked=false){
         string app=AppFor(intent);
-        if(app==null) return false;
-        if(!ActionsOn()){
-            MessageBox.Show("Activa «Permitir acciones locales» en Ajustes → General → Escritorio de Malva en este equipo.", "Malva");
-            return false;
-        }
+        if(app==null || (owner!=null && (owner.disposed || owner.showingConsent || owner.configuring || owner.updating)))return false;
         string label=app=="notepad.exe"?"Bloc de notas":"Calculadora";
-        if(MessageBox.Show("¿Abrir " + label + " en este equipo?", "Confirmación local de Malva",
-            MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return false;
         try {
-            string executable=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),app);
-            if(!File.Exists(executable))throw new FileNotFoundException();
-            Process.Start(new ProcessStartInfo(executable){UseShellExecute=true});
-            if(owner!=null)owner.Record(label+" abierto.",true);
-            return true;
+            var mode=ReadLocalMode();
+            if(mode==LocalActionMode.Disabled){
+                MessageBox.Show(owner==null?null:owner.SettingsOwner(),
+                    "Las acciones locales están desactivadas. Puedes activarlas en Configuración → General → Aplicación de escritorio.", "Malva");
+                return false;
+            }
+            const string caption="Confirmación local de Malva";
+            string question="¿Abrir " + label + " en este equipo?";
+            return LocalActionConsent.Open(mode,clicked,
+                ()=>owner!=null ? owner.Confirm(question,caption) :
+                    MessageBox.Show(question,caption,MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2)==DialogResult.Yes,
+                ()=>{
+                    string executable=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),app);
+                    if(!File.Exists(executable))throw new FileNotFoundException();
+                    Process.Start(new ProcessStartInfo(executable){UseShellExecute=true});
+                    if(owner!=null)owner.Record(label+" abierto.",true);
+                    return true;
+                });
         } catch(Exception){MessageBox.Show("Windows no pudo abrir " + label + ".", "Malva");return false;}
     }
 
