@@ -61,15 +61,30 @@ def synthesize(model, options, output):
     if speaker not in model.speaker_manager.speakers:
         raise ValueError("Speaker not installed")
     latent=model.speaker_manager.speakers[speaker]
+    language=options.get("xttsLanguage","es")
+    text=" ".join(options["text"].split())
+    pieces=[text]
+    if options.get("xttsSplit",True):
+        # The standalone Windows package has no spaCy. Keep splitting offline.
+        import re
+        import textwrap
+        limit=max(40,min(180,int(model.tokenizer.char_limits.get(language,180))))
+        pieces=[chunk for sentence in re.split(r"(?<=[.!?…])\s+",text)
+                for chunk in textwrap.wrap(sentence,width=limit,break_long_words=True,break_on_hyphens=False)]
     with torch.inference_mode():
-        voice=model.inference(options["text"],options.get("xttsLanguage","es"),
-            latent["gpt_cond_latent"].cpu(),latent["speaker_embedding"].cpu(),
-            temperature=options.get("xttsTemperature",0.65),speed=options.get("xttsSpeed",1.0),
-            top_k=options.get("xttsTopK",50),top_p=options.get("xttsTopP",0.85),
-            repetition_penalty=options.get("xttsRepeat",10.0),length_penalty=options.get("xttsLength",1),
-            do_sample=options.get("xttsSample",True),num_beams=options.get("xttsBeam",1),
-            enable_text_splitting=options.get("xttsSplit",True))
-    samples=(np.clip(voice["wav"],-1,1)*32767).astype("<i2")
+        audio=[]
+        for piece in pieces:
+            voice=model.inference(piece,language,
+                latent["gpt_cond_latent"].cpu(),latent["speaker_embedding"].cpu(),
+                temperature=float(options.get("xttsTemperature",0.65)),speed=float(options.get("xttsSpeed",1.0)),
+                top_k=int(options.get("xttsTopK",50)),top_p=float(options.get("xttsTopP",0.85)),
+                repetition_penalty=float(options.get("xttsRepeat",10.0)),length_penalty=float(options.get("xttsLength",1)),
+                do_sample=options.get("xttsSample",True),num_beams=int(options.get("xttsBeam",1)),
+                enable_text_splitting=False)
+            if audio:
+                audio.append(np.zeros(1560,dtype=np.float32))
+            audio.append(voice["wav"])
+    samples=(np.clip(np.concatenate(audio),-1,1)*32767).astype("<i2")
     with wave.open(output,"wb") as saved:
         saved.setparams((1,2,24000,0,"NONE","not compressed"))
         saved.writeframes(samples.tobytes())
