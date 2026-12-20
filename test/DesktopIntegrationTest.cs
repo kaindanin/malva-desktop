@@ -22,7 +22,7 @@ internal static class DesktopIntegrationTest
     static readonly ConcurrentQueue<string> desktopResults=new ConcurrentQueue<string>();
     static volatile bool tryWrongRoute,unavailable,legacy;
     static volatile int legacyMode;
-    static int servedNewPage,servedFrame,seenRelationship;
+    static int servedNewPage,servedFrame,seenRelationship,seenCallWindow;
     static WebView2 Embedded(Control parent)
     {
         foreach(Control item in parent.Controls){
@@ -63,6 +63,35 @@ internal static class DesktopIntegrationTest
         target.Close();
         if(!browser.Visible || !chat.Visible || web.Source.AbsoluteUri!=original)
             throw new Exception("Closing one detached panel affected the remaining windows");
+        const string callRoute="/gui/call-window", pair="0123456789abcdef0123456789abcdef";
+        foreach(string invalid in new[]{callRoute,callRoute+"#",callRoute+"#"+pair.Substring(1),
+            callRoute+"#"+pair+"0",callRoute+"#"+pair.ToUpperInvariant(),callRoute+"/#"+pair,
+            callRoute+"?x=1#"+pair,callRoute+"?#"+pair,"/gui/./call-window#"+pair,
+            "/gui/%63all-window#"+pair,"/gui/Call-window#"+pair,callRoute+"#%30"+pair.Substring(1)})
+            if(MalvaDetachedWindow.TitleFor(new Uri(origin.GetLeftPart(UriPartial.Authority)+invalid))!=null)
+                throw new Exception("Non-allowlisted call handoff");
+        var absoluteCall=new Uri(origin,callRoute+"#"+pair);
+        if(MalvaDetachedWindow.TitleFor(absoluteCall)!="Llamada")
+            throw new Exception("Call handoff rejected");
+        await web.CoreWebView2.ExecuteScriptAsync(
+            "document.body.innerHTML='<a href=\""+callRoute+"?ignored=1#"+pair+"\" target=\"_blank\" rel=\"noopener\" style=\"position:fixed;left:8px;top:8px;width:160px;height:40px;z-index:9999\">Invalid</a>"+
+            "<a href=\""+callRoute+"#"+pair+"\" target=\"_blank\" rel=\"noopener\" style=\"position:fixed;left:8px;top:56px;width:160px;height:40px;z-index:9999\">Llamada</a>';");
+        await ClickDetachedLink(chat,web,20);
+        await Task.Delay(350);
+        if(seenCallWindow!=0 || Application.OpenForms.OfType<MalvaDetachedWindow>().Count()!=1)
+            throw new Exception("Invalid call link navigated");
+        await ClickDetachedLink(chat,web,70);
+        await Require(()=>Application.OpenForms.OfType<MalvaDetachedWindow>().Any(w=>w.Text.StartsWith("Llamada")&&Embedded(w).Visible),
+            "valid call opens an independent native controller");
+        var callPanel=Application.OpenForms.OfType<MalvaDetachedWindow>().Single(w=>w.Text.StartsWith("Llamada"));
+        var callReader=Embedded(callPanel);
+        if(callPanel.Owner!=null || !callPanel.ShowInTaskbar || callReader.Source!=absoluteCall ||
+            callReader.Source.Fragment!="#"+pair || callReader.CoreWebView2.Settings.IsWebMessageEnabled ||
+            callReader.CoreWebView2.Settings.AreHostObjectsAllowed || seenCallWindow!=1)
+            throw new Exception("Call window is not detached, paired and unprivileged");
+        callPanel.Close();
+        if(!browser.Visible || !chat.Visible || web.Source.AbsoluteUri!=original)
+            throw new Exception("Closing call controller affected the main view");
     }
 
     const string BridgeHtml=@"<script>
@@ -210,7 +239,11 @@ setInterval(async()=>{
                             var fixedPage=System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Relación con Malva (fixture)</title>");
                             output.ContentType="text/html; charset=utf-8";output.ContentLength64=fixedPage.Length;output.OutputStream.Write(fixedPage,0,fixedPage.Length);
                         }
-                    }else if(path=="/gui/dashboard-section" || path=="/gui/browser-window"){
+                    }else if(path=="/gui/dashboard-section" || path=="/gui/browser-window" || path=="/gui/call-window"){
+                        if(path=="/gui/call-window"){
+                            if(request.Request.RawUrl!="/gui/call-window")output.StatusCode=400;
+                            Interlocked.Increment(ref seenCallWindow);
+                        }
                         if((request.Request.Headers["Cookie"]??"").IndexOf("qa=yes",StringComparison.Ordinal)<0)output.StatusCode=401;
                         else{
                             var panel=System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Panel de ensayo</title><p>Ventana auxiliar.</p>");

@@ -352,6 +352,9 @@ internal sealed class LyraelChatWindow : Form
                 OpenDetached(url,title);
                 return;
             }
+            // Missing or malformed call handoffs must not fall through to the
+            // external browser, which does not own this WebView2 pairing.
+            if(MalvaDetachedWindow.IsCallRoute(url))return;
         }
         // A popup must never replace the user's chat.
         OpenExternal(url);
@@ -642,8 +645,34 @@ internal sealed class MalvaDetachedWindow : Form
         if(disposing && mark!=null)mark.Dispose();
     }
 
+    const string CallPath="/gui/call-window";
+
+    internal static bool IsCallRoute(Uri target)
+    {
+        return target!=null && target.IsAbsoluteUri &&
+            String.Equals(target.AbsolutePath.TrimEnd('/'),CallPath,StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsCallHandoff(Uri target)
+    {
+        if(!IsCallRoute(target))return false;
+        // Match the literal path, not aliases collapsed by Uri (slash,
+        // casing, percent escapes or traversal segments). No query at all.
+        var raw=target.OriginalString;
+        int authority=raw.IndexOf("://",StringComparison.Ordinal);
+        int start=authority<0?-1:raw.IndexOf('/',authority+3);
+        if(start<0 || raw.Length-start!=CallPath.Length+33 ||
+            string.CompareOrdinal(raw,start,CallPath+"#",0,CallPath.Length+1)!=0)return false;
+        for(int i=start+CallPath.Length+1;i<raw.Length;i++){
+            char c=raw[i];
+            if(!(c>='0' && c<='9') && !(c>='a' && c<='f'))return false;
+        }
+        return true;
+    }
+
     internal static string TitleFor(Uri target)
     {
+        if(IsCallRoute(target))return IsCallHandoff(target)?"Llamada":null;
         switch(target.AbsolutePath.TrimEnd('/')){
             case "/gui/dashboard-section":
                 var section=target.Query.TrimStart('?').Split('&').FirstOrDefault(x=>x.StartsWith("section=",StringComparison.Ordinal));
@@ -678,6 +707,15 @@ internal sealed class MalvaDetachedWindow : Form
             core.Settings.AreHostObjectsAllowed=false;
             // Do not install the main native bridge into background panels.
             core.Settings.IsWebMessageEnabled=false;
+            if(IsCallHandoff(url)){
+                // Controls only. Listening and speaking stay on the original
+                // call session even if this origin had a prior permission.
+                core.PermissionRequested+=delegate(object sender,CoreWebView2PermissionRequestedEventArgs e){
+                    e.SavesInProfile=false;
+                    e.State=CoreWebView2PermissionState.Deny;
+                    e.Handled=true;
+                };
+            }
             core.NavigationStarting+=delegate(object sender,CoreWebView2NavigationStartingEventArgs e){
                 if(!SameOrigin(e.Uri)) e.Cancel=true;
             };
