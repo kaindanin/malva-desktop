@@ -117,15 +117,67 @@ class Service(ThreadingHTTPServer):
   self.piper=None
   self.piper_kind=None
   self.piper_last=0
+  self.xtts=None
+  self.xtts_compute=None
+  self.xtts_last=0
   super().__init__(address,Handler)
   threading.Thread(target=self.trim,daemon=True).start()
 
  def trim(self):
   while True:
-   time.sleep(20)
+   time.sleep(5)
    with self.render_lock:
     if self.piper and time.monotonic()-self.piper_last>180:
      self.piper.kill(); self.piper.wait(); self.piper=None
+    if self.xtts and time.monotonic()-self.xtts_last>50:
+     self.stop_xtts()
+
+ def stop_xtts(self):
+  worker,self.xtts=self.xtts,None
+  if worker is not None:
+   try:
+    if worker.poll() is None: worker.kill()
+    worker.wait(timeout=5)
+   finally:
+    worker.stdin.close()
+    worker.stdout.close()
+
+ def render_xtts(self,executable,model,compute,body):
+  if self.xtts and (self.xtts_compute!=compute or self.xtts.poll() is not None):
+   self.stop_xtts()
+  if not self.xtts:
+   env={**os.environ,"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","CUDA_VISIBLE_DEVICES":"",
+        "OMP_NUM_THREADS":"4","MKL_NUM_THREADS":"4"}
+   if compute=="gpu":
+    env.pop("CUDA_VISIBLE_DEVICES",None)
+   self.xtts=sp.Popen([executable,"-I",str(QUALITY),str(model),"--worker",*(["--gpu"] if compute=="gpu" else [])],
+      stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,env=env,creationflags=FLAGS)
+   self.xtts_compute=compute
+  worker=self.xtts
+  def kill():
+   try: worker.kill()
+   except OSError: pass
+  timer=threading.Timer(70,kill)
+  timer.daemon=True
+  timer.start()
+  try:
+   worker.stdin.write(json.dumps(body,ensure_ascii=True).encode()+b"\n")
+   worker.stdin.flush()
+   count=int.from_bytes(worker.stdout.read(4),"big")
+   if not count:
+    if worker.wait(timeout=2)==17: raise MemoryError("gpu")
+    raise RuntimeError("synthesis")
+   if not 44<=count<=4000000: raise ValueError("wave")
+   data=worker.stdout.read(count)
+   if len(data)!=count: raise ValueError("wave")
+   self.xtts_last=time.monotonic()
+   return data
+  except (OSError,ValueError,RuntimeError,MemoryError,sp.SubprocessError):
+   self.stop_xtts()
+   raise
+  finally:
+   timer.cancel()
+   timer.join()
 
  def start_install(self,kind,compute):
   def task():
@@ -146,6 +198,7 @@ class Service(ThreadingHTTPServer):
    executable=str(folder/"venv/Scripts/python.exe")
    model=folder/"model"
    if kind in PIPER_FILES:
+    if self.xtts: self.stop_xtts()
     if self.piper and self.piper.poll() is None and self.piper_kind!=kind:
      self.piper.kill(); self.piper.wait(); self.piper=None
     if not self.piper or self.piper.poll() is not None:
@@ -166,20 +219,7 @@ class Service(ThreadingHTTPServer):
      return data
     finally:
      stop.cancel()
-   from tempfile import TemporaryDirectory
-   with TemporaryDirectory(prefix="malva-device-voice-") as work:
-    target=Path(work)/"voice.wav"
-    env={**os.environ,"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","CUDA_VISIBLE_DEVICES":"",
-         "OMP_NUM_THREADS":"4","MKL_NUM_THREADS":"4"}
-    if compute=="gpu":
-     env.pop("CUDA_VISIBLE_DEVICES",None)
-    result=sp.run([executable,"-I",str(QUALITY),str(model),str(target),*(["--gpu"] if compute=="gpu" else [])],
-       input=json.dumps(body).encode(),cwd=work,env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=75,
-       creationflags=FLAGS,check=False)
-    if result.returncode==17: raise MemoryError("gpu")
-    if result.returncode: raise RuntimeError("synthesis")
-    if not 44<=target.stat().st_size<=4000000: raise ValueError("wave")
-    return target.read_bytes()
+   return self.render_xtts(executable,model,compute,body)
   finally: self.render_lock.release()
 
 

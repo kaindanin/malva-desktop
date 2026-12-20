@@ -50,3 +50,8 @@ En Windows con .NET Framework 4.8, ejecuta `.\build.ps1 -BuildOnly -Version 0.1.
 
 
 Para el ensayo de escritorio con una web local ficticia y un perfil aislado, añade `-RunDesktopChecks`. Comprueba el puente WebView2 en `/gui/settings`, el rechazo de mensajes de marcos y rutas ajenas, los dos temas del menú redondeado y la recuperación si el servidor no responde. Incluye la licencia y los avisos de WebView2 al distribuir el binario.
+
+### Malva 0.1.16
+- XTTS conserva el mismo motor, voz y calidad. El puente reutiliza un único proceso por modo CPU/NVIDIA y lo descarga tras unos 50 segundos sin síntesis.
+- En la RTX 3090 con Qwen residente, una primera frase tardó 20,08 s en frío y una segunda 1,39 s en caliente, con ~2,4 GiB libres. No son tiempos de llamada completa.
+- La actualización del MSI conserva los paquetes de voz ya instalados y actualiza el icono nativo con el retrato disponible.

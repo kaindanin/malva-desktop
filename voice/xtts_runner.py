@@ -1,5 +1,7 @@
 """Command-line helper in the operator's separate XTTS environment. CPU and offline."""
 import json
+from contextlib import redirect_stdout
+from io import BytesIO
 from pathlib import Path
 import sys
 import wave
@@ -10,14 +12,9 @@ from TTS.tts.configs.xtts_config import XttsConfig
 from TTS.tts.models.xtts import Xtts
 
 
-def main():
-    if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!='--gpu'):
-        raise SystemExit(4)
-    directory, output = map(Path, sys.argv[1:3])
-    use_gpu=len(sys.argv)==4
+def load_model(directory, use_gpu):
     if use_gpu and not reserve_gpu():
         raise SystemExit(17)
-    options = json.load(sys.stdin.buffer)
     torch.set_num_threads(4)
     conf=XttsConfig()
     conf.load_json(str(directory/"config.json"))
@@ -25,7 +22,10 @@ def main():
     model.load_checkpoint(conf,checkpoint_dir=str(directory),eval=True,use_deepspeed=False)
     if use_gpu:
         model.to(torch.device('cuda:0'))
-    before=torch.cuda.mem_get_info(0)[0] if use_gpu else 0
+    return model
+
+
+def synthesize(model, options, output):
     speaker=options.get("xttsSpeaker","Ana Florence")
     if speaker not in model.speaker_manager.speakers:
         raise ValueError("Speaker not installed")
@@ -39,15 +39,37 @@ def main():
             do_sample=options.get("xttsSample",True),num_beams=options.get("xttsBeam",1),
             enable_text_splitting=options.get("xttsSplit",True))
     samples=(np.clip(voice["wav"],-1,1)*32767).astype("<i2")
-    with wave.open(str(output),"wb") as saved:
+    with wave.open(output,"wb") as saved:
         saved.setparams((1,2,24000,0,"NONE","not compressed"))
         saved.writeframes(samples.tobytes())
 
 
-    if use_gpu:
-        print(json.dumps({'peak_allocated_mib':round(torch.cuda.max_memory_allocated(0)/1048576),
-                            'reserved_mib':round(torch.cuda.max_memory_reserved(0)/1048576),
-                            'free_before_inference_mib':round(before/1048576)}),flush=True)
+
+def main():
+    if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!='--gpu'):
+        raise SystemExit(4)
+    directory = Path(sys.argv[1])
+    use_gpu = len(sys.argv)==4
+    if sys.argv[2] != "--worker":
+        options=json.load(sys.stdin.buffer)
+        model=load_model(directory,use_gpu)
+        synthesize(model,options,sys.argv[2])
+        return
+    protocol=sys.stdout.buffer
+    model=None
+    with redirect_stdout(sys.stderr):
+        for line in sys.stdin.buffer:
+            # Load only while a validated synthesis request is actually pending.
+            if model is None:
+                model=load_model(directory,use_gpu)
+            audio=BytesIO()
+            try:
+                synthesize(model,json.loads(line),audio)
+            except torch.cuda.OutOfMemoryError:
+                raise SystemExit(17) from None
+            data=audio.getvalue()
+            protocol.write(len(data).to_bytes(4,"big")+data)
+            protocol.flush()
 
 
 def reserve_gpu():
