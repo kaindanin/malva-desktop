@@ -32,7 +32,7 @@ internal sealed class LyraelDesktop : ApplicationContext
     Uri server;
     readonly ServerReachability reachability=new ServerReachability();
     int checking;
-    bool configuring,updating,showingConsent,disposed,voiceUpgradeChecked;
+    bool configuring,updating,showingConsent,disposed;
     string savedPalette;
 
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
@@ -40,6 +40,25 @@ internal sealed class LyraelDesktop : ApplicationContext
     [STAThread]
     static int Main(string[] args)
     {
+        if((args.Length==5 || (args.Length==6 && args[5]=="--tray")) && args[0]=="--apply-msi-update")
+            return MsiDesktopUpdate.Apply(args[1],args[2],args[3],args[4],args.Length==6);
+#if SETUP_QA
+        if(args.Length==1 && args[0]=="--qa-prune" && MsiDesktopUpdate.IsMsiLocation(Application.ExecutablePath)){
+            MsiDesktopUpdate.PruneFinished();return 0;
+        }
+        if(args.Length==4 && args[0]=="--qa-start-msi" && MsiDesktopUpdate.IsMsiLocation(Application.ExecutablePath)){
+            string stage=MsiDesktopUpdate.CreateStage();
+            string candidate=Path.Combine(stage,MsiDesktopUpdate.InstallerFile);
+            var version=Version.Parse(args[2]);
+            try{
+                File.Copy(args[1],candidate);
+                MsiDesktopUpdate.Prepare(candidate,version,args[3]);
+            }catch{
+                MsiDesktopUpdate.Cleanup(stage);return 1;
+            }
+            return MsiDesktopUpdate.HandOff(stage,version,args[3],false)?0:2;
+        }
+#endif
         if((args.Length==2 || (args.Length==3 && args[2]=="--tray")) && args[0]=="--apply-update")
             return LyraelUpdate.Apply(args[1],args.Length==3);
         if(args.Length==1 && args[0]=="--self-test"){
@@ -60,10 +79,11 @@ internal sealed class LyraelDesktop : ApplicationContext
         bool configure=args.Length==1 && args[0]=="--configure";
         if(args.Length!=0 && !configure && !(args.Length==1 && args[0]=="--tray")) return 2;
         bool first;
-        using(var mutex=new Mutex(true,@"Local\LyraelDesktop_" + Environment.UserName,out first)){
+        using(var mutex=new Mutex(true,MsiDesktopUpdate.DesktopMutexName,out first)){
             using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\LyraelDesktopOpen_"+Environment.UserName))
             using(var settingsSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\LyraelDesktopConfigure_"+Environment.UserName)){
                 if(!first){if(configure)settingsSignal.Set();else if(args.Length==0)signal.Set();return 0;}
+                MsiDesktopUpdate.PruneFinished();
                 using(var app=new LyraelDesktop(signal,settingsSignal)){
                     if(args.Length==0)app.Open();
                     if(configure)app.Configure();
@@ -117,13 +137,7 @@ internal sealed class LyraelDesktop : ApplicationContext
             if(chat==null)CreateChat();
             if(openVotes)chat.PresentMemoryVotes();else chat.Present();
             Record("Ventana de chat abierta.",false);
-            CheckVoiceUpgrade();
         }catch(Exception){MessageBox.Show("No pude abrir la ventana de Malva.", "Malva");}
-    }
-    async void CheckVoiceUpgrade(){
-        if(voiceUpgradeChecked || !LyraelUpdate.NeedsVoiceInstaller())return;
-        voiceUpgradeChecked=true;
-        try{await LyraelUpdate.OfferMissingInstallerAsync(chat);}catch(Exception){}
     }
     void OpenDesktopSettings()
     {
@@ -181,6 +195,8 @@ internal sealed class LyraelDesktop : ApplicationContext
                         error="No se pudo conectar con GitHub. Comprueba tu conexión y vuelve a intentarlo.";
                     }catch(TaskCanceledException){
                         error="GitHub no respondió a tiempo. Prueba de nuevo en un momento.";
+                    }catch(InvalidDataException e){
+                        error=e.Message;
                     }catch(Exception){
                         error="No se pudo completar la comprobación de actualizaciones.";
                     }finally{updating=false;}
