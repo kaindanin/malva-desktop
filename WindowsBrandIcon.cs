@@ -61,6 +61,20 @@ internal static class WindowsBrandIcon
         }catch(Exception e){System.Diagnostics.Trace.WriteLine(e.GetType().Name);}
     }
 
+    internal static Icon ReadCached(string profile)
+    {
+        try {
+            string folder=Path.Combine(profile,"WindowsIcon");
+            if(!Directory.Exists(folder) || (File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)return null;
+            string name=ReadName(Path.Combine(folder,"current"));
+            if(name==null)return null;
+            string path=Path.Combine(folder,name);
+            if(!File.Exists(path) || (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0 ||
+               new FileInfo(path).Length>131072)return null;
+            using(var file=File.OpenRead(path))using(var icon=new Icon(file))return (Icon)icon.Clone();
+        }catch(Exception e){System.Diagnostics.Trace.WriteLine(e.GetType().Name);return null;}
+    }
+
     static void ApplyToStart(string target,string icon)
     {
         var menu=Environment.GetFolderPath(Environment.SpecialFolder.Programs);

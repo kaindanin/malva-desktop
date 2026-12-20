@@ -141,7 +141,7 @@ setInterval(async()=>{
                     if(path=="/v1/lyrael/portrait"){
                         Interlocked.Increment(ref seesPortrait);
                         output.ContentType="image/png";
-                        if((request.Request.Headers["Cookie"]??"").IndexOf("qa=yes",StringComparison.Ordinal)<0){output.StatusCode=401;}
+                        if(mode==3||(request.Request.Headers["Cookie"]??"").IndexOf("qa=yes",StringComparison.Ordinal)<0){output.StatusCode=401;}
                         else if(mode==2){output.StatusCode=204;}
                         else {var image=mode==0?red:blue;output.ContentLength64=image.Length;output.OutputStream.Write(image,0,image.Length);}
                     }else if(path=="/qa-legacy-mode"){
@@ -213,6 +213,12 @@ setInterval(async()=>{
         using(var loaded=new Icon(path))
         using(var bitmap=loaded.ToBitmap())
             if(bitmap.GetPixel(bitmap.Width/2,bitmap.Height/2).R<100)throw new Exception("The shortcut icon did not retain the portrait");
+        WindowsBrandIcon.Update(profile,target,icon);
+        using(var cached=WindowsBrandIcon.ReadCached(profile)){
+            if(cached==null)throw new Exception("The cached portrait was not available at startup");
+            using(var bitmap=cached.ToBitmap())
+                if(bitmap.GetPixel(bitmap.Width/2,bitmap.Height/2).R<100)throw new Exception("Incorrect cached portrait");
+        }
         Console.WriteLine("Passed: real Windows shortcut uses the authenticated portrait; other targets are ignored");
     }
 
@@ -457,6 +463,10 @@ setInterval(async()=>{
             if(chat.WindowState!=FormWindowState.Maximized)throw new Exception("Maximized state not restored");
             mode=1;
             await Require(()=>lastIcon.B>220 && lastIcon.R<10,"new portrait from server refreshes native icon");
+            var beforeAuthLoss=seesPortrait;
+            mode=3;
+            await Require(()=>seesPortrait>=beforeAuthLoss+2,"temporary authentication loss reached the portrait endpoint");
+            if(lastIcon.B<=220 || lastIcon.R>=10)throw new Exception("Temporary authentication failure removed the icon");
             mode=2;
             await Require(()=>lastIcon.B<220||lastIcon.R>10,"removed portrait restores default");
             tryWrongRoute=true;

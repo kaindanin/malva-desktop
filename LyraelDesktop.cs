@@ -106,6 +106,7 @@ internal sealed class LyraelDesktop : ApplicationContext
             desktop:HandleDesktop,recover:Configure,showDesktopSettings:OpenDesktopSettings,
             onClickedLocal:action=>LocalAction(action,this,true));
         chat=next;
+        if(next.Icon!=null)tray.Icon=next.Icon;
         next.UsePalette(TrayPalette.Decode(savedPalette));
         await next.Initialize();
     }

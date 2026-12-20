@@ -56,7 +56,8 @@ internal sealed class LyraelChatWindow : Form
         savePlacement=store??(value=>value.Save());
         this.setShortcutIcon=setShortcutIcon??(_=>{});this.desktop=desktop;hasFallback=showDesktopSettings!=null;
         Text="Malva";
-        Icon=SystemIcons.Application;
+        portrait=WindowsBrandIcon.ReadCached(profileRoot);
+        Icon=portrait??SystemIcons.Application;
         StartPosition=FormStartPosition.Manual;
         MinimumSize=new Size(400,300);
         var screens=Screen.AllScreens.Select(x=>x.WorkingArea).ToArray();
@@ -347,7 +348,7 @@ internal sealed class LyraelChatWindow : Form
         string nonce=Guid.NewGuid().ToString("N");requestId=nonce;
         string script="(async()=>{ const n='"+nonce+"';try{ "+
              "const r=await fetch('"+PortraitPath+"',{credentials:'same-origin',cache:'no-store',redirect:'error'});"+
-             "if(r.status===204||r.status===401||r.status===403){chrome.webview.postMessage({id:n,clear:true});return;}"+
+             "if(r.status===204){chrome.webview.postMessage({id:n,clear:true});return;}"+
              "if(!r.ok||r.headers.get('content-type')!=='image/png')return; const stream=r.body.getReader(); "+
              "let total=0, pieces=[]; for(;;){const part=await stream.read();if(part.done)break;total+=part.value.length;"+
              "if(total>"+MaxPortrait+"){await stream.cancel();return;} pieces.push(String.fromCharCode.apply(null,part.value));} "+
@@ -416,6 +417,7 @@ internal sealed class LyraelChatWindow : Form
                         var value=raw as System.Collections.Generic.Dictionary<string,object>;
                         if(value==null || !value.TryGetValue("value",out allowed) || !Object.Equals(allowed,true) ||
                            permanent || bridgeDocument!=document || !DesktopPage(web.Source,"voiceLink"))return;
+                        await RefreshPortrait();
                         var token=await ManagedVoiceBridge.Start();
                         if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,"voiceLink"))return;
                         web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
