@@ -195,6 +195,7 @@ class Service(ThreadingHTTPServer):
   self.call_voice=None
   self.closed_calls={}
   self.resident_mode=None
+  self.pinned_mode=None
   self.resident_event=threading.Event()
   self.resident_loading=False
   self.resident_error=None
@@ -204,15 +205,22 @@ class Service(ThreadingHTTPServer):
    threading.Thread(target=self.resident_loop,daemon=True).start()
 
  def pin(self,mode):
-  self.resident_mode=mode
-  self.resident_error=None
-  self.resident_event.set()
+  with self.guard:
+   self.pinned_mode=mode
+   # Changing a preference must not stop or change an active call.
+   if self.call_voice:
+    return
+   self.resident_mode=mode
+   self.resident_error=None
+   self.resident_event.set()
 
  def resident_loop(self):
   while True:
    self.resident_event.wait()
    self.resident_event.clear()
    with self.render_lock:
+    if self.call_voice:
+     continue
     mode=self.resident_mode
     if mode is None:
      if self.xtts: self.stop_xtts()
@@ -275,21 +283,25 @@ class Service(ThreadingHTTPServer):
    if not self.call_voice or self.call_voice[0]!=session: return
    # Interrupt physical loading/synthesis before taking the render lock.
    worker=self.xtts if self.call_voice[1]=="xtts" else self.piper
-   if worker:
+   keep=worker is self.xtts and self.pinned_mode is not None and self.xtts_compute==self.pinned_mode
+   if worker and not keep:
     try: worker.kill()
     except OSError: pass
   with self.render_lock:
    with self.guard:
     if not self.call_voice or self.call_voice[0]!=session: return
-    self.resident_mode=None
+    self.resident_mode=self.pinned_mode
     if self.call_voice[1]=="xtts":
-     self.stop_xtts()
+     if self.pinned_mode is None or self.xtts_compute!=self.pinned_mode:
+      self.stop_xtts()
     elif self.piper:
      self.piper.wait(timeout=5)
      self.piper.stdin.close()
      self.piper.stdout.close()
      self.piper=None
     self.call_voice=None
+    if self.pinned_mode is not None:
+     self.resident_event.set()
 
  def piper_request(self,kind,folder,body):
   if self.xtts and self.resident_mode is None: self.stop_xtts()
@@ -449,7 +461,8 @@ class Handler(BaseHTTPRequestHandler):
    compute.setdefault(k,[]).append(mode)
   return self.result(200,json.dumps({"installed":state,"compute":compute,"xttsUnified":True,"xttsOptions":True,"job":self.server.job,"error":self.server.error,"busy":self.server.render_lock.locked(),
                                     "resident":self.server.resident_mode,"preparing":self.server.resident_loading,"warmError":self.server.resident_error,
-                                    "cuda":bool(shutil.which("nvidia-smi.exe")),"callSession":self.server.managed,"whisperCuda":bool(self.server.dictation and whisper_cuda(self.server.root)),
+                                    "cuda":bool(shutil.which("nvidia-smi.exe")),"callSession":self.server.managed,"persistentXtts":self.server.managed,
+                                    "residentLoaded":bool(self.server.xtts and self.server.xtts.poll() is None and not self.server.resident_loading),"whisperCuda":bool(self.server.dictation and whisper_cuda(self.server.root)),
                                     "whisper": [size for size in WHISPER_MODELS if self.server.dictation and whisper_installed(self.server.root,size)],
                                     "whisperInstalling":self.server.dictation.installing if self.server.dictation else None,
                                     "whisperError":self.server.dictation.error if self.server.dictation else None}).encode())
