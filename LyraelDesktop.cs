@@ -32,7 +32,7 @@ internal sealed class LyraelDesktop : ApplicationContext
     Uri server;
     readonly ServerReachability reachability=new ServerReachability();
     int checking;
-    bool configuring,updating,showingConsent,disposed;
+    bool configuring,updating,showingConsent,disposed,voiceUpgradeChecked;
     string savedPalette;
 
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
@@ -116,7 +116,13 @@ internal sealed class LyraelDesktop : ApplicationContext
             if(chat==null)CreateChat();
             if(openVotes)chat.PresentMemoryVotes();else chat.Present();
             Record("Ventana de chat abierta.",false);
+            CheckVoiceUpgrade();
         }catch(Exception){MessageBox.Show("No pude abrir la ventana de Malva.", "Malva");}
+    }
+    async void CheckVoiceUpgrade(){
+        if(voiceUpgradeChecked || !LyraelUpdate.NeedsVoiceInstaller())return;
+        voiceUpgradeChecked=true;
+        try{await LyraelUpdate.OfferMissingInstallerAsync(chat);}catch(Exception){}
     }
     void OpenDesktopSettings()
     {

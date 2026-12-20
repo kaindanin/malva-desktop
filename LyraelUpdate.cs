@@ -70,6 +70,29 @@ internal static class LyraelUpdate
         return new Release {Version=version,Hash=asset.digest.Substring(7),Download=new Uri(expected),Length=asset.size};
     }
 
+    static Release DecodeInstaller(string json,Version installed,bool missingVoice)
+    {
+        if(json.Length>MaxMetadata)throw new InvalidDataException();
+        var meta=new JavaScriptSerializer {MaxJsonLength=MaxMetadata,RecursionLimit=16}.Deserialize<Metadata>(json);
+        if(meta==null || meta.draft!=false || meta.prerelease!=false || !TagPattern.IsMatch(meta.tag_name??""))return null;
+        var version=Version.Parse(meta.tag_name.Substring(1));
+        var current=new Version(installed.Major,installed.Minor,installed.Build);
+        if(version<current || (version==current && !missingVoice))return null;
+        var name="Malva-Setup-"+version.ToString(3)+".msi";
+        AssetInfo asset=null;
+        foreach(var candidate in meta.assets??new AssetInfo[0]){
+            if(candidate==null || candidate.name!=name)continue;
+            if(asset!=null)throw new InvalidDataException("Hay más de un MSI.");
+            asset=candidate;
+        }
+        if(asset==null)return null;
+        var link="https://github.com/"+Repo+"/releases/download/"+meta.tag_name+"/"+name;
+        if(asset.state!="uploaded" || asset.browser_download_url!=link || asset.size<1024 ||
+           asset.size>96*1024*1024 || asset.digest==null || !asset.digest.StartsWith("sha256:",StringComparison.Ordinal) ||
+           !HashPattern.IsMatch(asset.digest.Substring(7)))throw new InvalidDataException("El MSI publicado no es verificable.");
+        return new Release{Version=version,Hash=asset.digest.Substring(7),Download=new Uri(link),Length=asset.size};
+    }
+
     static bool IsAssetCdn(Uri uri)
     {
         return uri!=null && uri.Scheme=="https" && uri.IsDefaultPort && uri.UserInfo=="" &&
@@ -113,18 +136,52 @@ internal static class LyraelUpdate
     static Process Run(string path,string flags)
     { return Process.Start(new ProcessStartInfo(path,flags){UseShellExecute=false,CreateNoWindow=true}); }
 
+    internal static bool NeedsVoiceInstaller()
+    {
+        var target=Application.ExecutablePath;
+        var expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Malva",Asset);
+        if(!String.Equals(target,expected,StringComparison.OrdinalIgnoreCase))return false;
+        var program=Path.GetDirectoryName(target);
+        return !File.Exists(Path.Combine(program,"Voice","device_voice.py"));
+    }
+
+    internal static async Task OfferMissingInstallerAsync(IWin32Window owner)
+    {
+        using(var client=NewClient()){
+            client.MaxResponseContentBufferSize=MaxMetadata;
+            using(var meta=await Fetch(client,new Uri(Api),false)){
+                if(!meta.IsSuccessStatusCode)return;
+                var installer=DecodeInstaller(await meta.Content.ReadAsStringAsync(),Installed,true);
+                if(installer!=null) OfferInstaller(owner,installer);
+            }
+        }
+    }
+
+    static void OfferInstaller(IWin32Window owner,Release installer)
+    {
+        if(MessageBox.Show(owner,"Malva "+installer.Version.ToString(3)+" necesita su instalador completo. ¿Abrir la descarga oficial del MSI?",
+            "Actualizar Malva",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        using(Process.Start(new ProcessStartInfo(installer.Download.AbsoluteUri){UseShellExecute=true})){}
+    }
+
     internal static async Task<bool> OfferAsync(IWin32Window owner=null,Func<bool> startHidden=null)
     {
         using(var client=NewClient()){
             client.MaxResponseContentBufferSize=MaxMetadata;
             Release update;
+            Release installer;
+            var bundle=Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"Voice");
+            bool missingVoice=!File.Exists(Path.Combine(bundle,"device_voice.py"));
             using(var meta=await Fetch(client,new Uri(Api),false)){
                 if(meta.StatusCode==HttpStatusCode.NotFound) {
                     MessageBox.Show(owner,"No hay una versión estable publicada en GitHub.","Malva");
                     return false;
                 }
-                update=Decode(await meta.Content.ReadAsStringAsync(),Installed);
+                var json=await meta.Content.ReadAsStringAsync();
+                installer=DecodeInstaller(json,Installed,missingVoice);
+                update=installer==null?Decode(json,Installed):null;
             }
+            if(installer!=null){OfferInstaller(owner,installer);return false;}
             if(update==null){MessageBox.Show(owner,"Ya tienes la última versión estable ("+Installed.ToString(3)+").","Malva");return false;}
             if(MessageBox.Show(owner,"Está disponible Malva "+update.Version+".\n\n"+
                 "Se descargará desde GitHub y se reiniciará solo esta aplicación. ¿Instalar ahora?",
@@ -235,6 +292,13 @@ internal static class LyraelUpdate
                                    json.Replace("\"draft\":false","\"draft\":true"),json.Replace("\"prerelease\":false","\"prerelease\":true")}) {
             try{Decode(bad,new Version(1,2,2));return false;}catch(InvalidDataException){}
         }
+        var msi=json.Replace(Asset,"Malva-Setup-1.2.3.msi");
+        if(DecodeInstaller(msi,new Version(1,2,2),false)==null ||
+           DecodeInstaller(msi,new Version(1,2,3),true)==null ||
+           DecodeInstaller(msi,new Version(1,2,3),false)!=null ||
+           DecodeInstaller(msi,new Version(1,2,4),true)!=null ||
+           DecodeInstaller(msi.Replace("\"draft\":false","\"draft\":true"),new Version(1,2,2),false)!=null)return false;
+        try{DecodeInstaller(msi.Replace(Repo,"other/app"),new Version(1,2,2),false);return false;}catch(InvalidDataException){}
         return true;
     }
 }

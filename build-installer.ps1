@@ -5,6 +5,7 @@ param(
     [string]$NoticesFolder,
     [string]$OutputDirectory,
     [string]$WixBin,
+    [string]$VoiceRuntimeArchive,
     [string]$DefaultServerUrl = 'https://servidor.taild9ba7a.ts.net:8444/gui/',
     [switch]$IsolatedTest
 )
@@ -50,13 +51,14 @@ $null=New-Item -ItemType Directory -Path $stage
 $helper=Join-Path $stage 'MalvaStartup.exe'
 $defines=@()
 if($IsolatedTest){$defines += '/define:SETUP_QA'}
-& $compiler /nologo /target:winexe /r:System.Drawing.dll /codepage:65001 /optimize+ "/out:$helper" @defines (Join-Path $PSScriptRoot 'installer\LyraelStartup.cs') (Join-Path $PSScriptRoot 'WindowsBrandIcon.cs')
+& $compiler /nologo /target:winexe /r:System.Drawing.dll /codepage:65001 /optimize+ "/out:$helper" @defines (Join-Path $PSScriptRoot 'installer\LyraelStartup.cs') (Join-Path $PSScriptRoot 'WindowsBrandIcon.cs') (Join-Path $PSScriptRoot 'ManagedVoiceStore.cs')
 if($LASTEXITCODE -ne 0){throw 'No se pudo compilar el asistente de inicio del MSI.'}
 $all=@{
     ProductName='Malva'; ProgramFolder='Malva'; RegistryMarker='LyraelDesktop'; RunValue='LyraelDesktop';
     UpgradeCode='57bb8f23-e480-4c79-8f31-ce868966dafd';
     ProgramGuid='d98ad95a-6c8e-4e16-bd97-3110ab792643'; StartupGuid='f5099e50-8db7-4759-a011-6d8918653157';
     NoticeGuid='62c8eb17-f468-475a-801f-5a65c00a7b83'; MarkerGuid='8bf9f42b-b74c-4261-b456-541744329f52';
+    VoiceGuid='83cfa484-c470-4d9d-9ccc-d404c438c237';
     ShortcutGuid='54b34da7-fdb8-4645-81e9-e4bf43379368'; InitialServerGuid='46da3571-63ec-4096-8ec6-1f3a5bd7c720'
 }
 if($IsolatedTest){
@@ -69,6 +71,7 @@ if($IsolatedTest){
     $all.StartupGuid='da408715-4840-41f9-abf2-4edeba341e39'
     $all.NoticeGuid='211e2c47-2abc-4875-ac61-def7ef372276'
     $all.MarkerGuid='a1ab75c6-40ba-44a7-968d-560122908256'
+    $all.VoiceGuid='5b413361-bd9d-4c33-813b-3054223f627a'
     $all.ShortcutGuid='c024af79-c844-4b6c-a99b-fa5b33db02b9'
     $all.InitialServerGuid='04cfc2b7-952e-4be4-a6c7-3ca31c0d57cd'
 }
@@ -87,6 +90,17 @@ $all.ApplicationExe=$app
 $all.StartupToolExe=$helper
 $all.License=$license
 $all.Notice=$notice
+$all.VoiceSources=(Join-Path $PSScriptRoot 'voice')
+$all.EmbedPrivateVoiceRuntime='0'
+$all.VoiceRuntime=''
+if($VoiceRuntimeArchive){
+    if(!$IsolatedTest){throw 'Solo el MSI aislado puede empaquetar el runtime de ensayo.'}
+    $all.VoiceRuntime=(Resolve-Path -LiteralPath $VoiceRuntimeArchive).Path
+    if((Get-FileHash -LiteralPath $all.VoiceRuntime).Hash -cne 'DCE409744B088F94C6E37BA41F8100C384C27E029E843237364C602D30D475E5'){
+        throw 'El runtime Python de voz no coincide con la referencia.'
+    }
+    $all.EmbedPrivateVoiceRuntime='1'
+}
 $wixArgs=@(foreach($k in $all.Keys){"-d$k="+$all[$k]})
 $obj=Join-Path $stage 'Setup.wixobj'
 & $candle -nologo -arch x86 @wixArgs -out $obj (Join-Path $PSScriptRoot 'installer\Lyrael.wxs')

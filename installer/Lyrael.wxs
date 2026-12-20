@@ -43,6 +43,18 @@
       <Directory Id="LocalAppDataFolder">
         <Directory Id="ProgramsLocal" Name="Programs">
           <Directory Id="LyraelInstallDir" Name="$(var.ProgramFolder)">
+            <Directory Id="MalvaPackagedVoice" Name="Voice">
+              <Component Id="MalvaVoiceSupport" Guid="$(var.VoiceGuid)">
+                <File Id="MalvaVoiceService" Source="$(var.VoiceSources)\device_voice.py" />
+                <File Id="MalvaPiperWorker" Source="$(var.VoiceSources)\device_piper.py" />
+                <File Id="MalvaXttsWorker" Source="$(var.VoiceSources)\xtts_runner.py" />
+                <?if $(var.EmbedPrivateVoiceRuntime) = 1 ?>
+                <File Id="MalvaVoicePython" Name="python-runtime.zip" Source="$(var.VoiceRuntime)" />
+                <?endif?>
+                <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="VoiceSupportInstalled" Type="integer" Value="1" KeyPath="yes" />
+                <RemoveFolder Id="TidyVoiceSupport" On="uninstall" />
+              </Component>
+            </Directory>
             <Component Id="LyraelProgram" Guid="$(var.ProgramGuid)">
               <File Id="LyraelExe" Source="$(var.ApplicationExe)" />
               <RegistryValue Root="HKCU" Key="Software\$(var.RegistryMarker)\Installer" Name="ClientInstalled" Type="integer" Value="1" KeyPath="yes" />
@@ -88,6 +100,7 @@
       <ComponentRef Id="LyraelProgram" />
       <ComponentRef Id="LyraelStartupTool" />
       <ComponentRef Id="LyraelNotices" />
+      <ComponentRef Id="MalvaVoiceSupport" />
       <ComponentRef Id="LyraelInstallMarker" />
       <ComponentRef Id="MalvaInitialServer" />
     </Feature>

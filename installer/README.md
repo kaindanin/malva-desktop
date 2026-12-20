@@ -54,3 +54,10 @@ autenticado puede personalizar con su propia URL al descargarla.
 El MSI configura la conexión incluso al actualizar una instalación que aún
 no haya guardado ninguna dirección. Si el usuario ya guardó una dirección
 manualmente, la conserva. Desinstalar tampoco borra ese ajuste.
+
+### Voz de este equipo y actualización desde 0.1.14
+
+- El MSI instala el asistente de voz como parte de Malva, sin iniciar servicios del sistema ni registrar otro Python. Tras iniciar sesión en la web de Malva que abre la aplicación, la propia ventana prepara la conexión local. Desde Audio y voz solo se instalan los motores elegidos.
+- En la primera sesión, el cliente prepara automáticamente su Python privado desde el paquete oficial de la Python Software Foundation con versión y huella fijadas. El MSI público no incluye ejecutables de Python, redistribuibles de Microsoft ni pesos de XTTS. Un instalador de ensayo separado permite probar sin red.
+- Los paquetes, temporales de descarga y la conexión se guardan bajo `%LOCALAPPDATA%\Malva\VoicePackages`. La desinstalación retira esa carpeta propiedad de Malva y sus archivos instalados; no elimina perfiles, carpetas de otros programas, voces del servidor ni el Python global. Una actualización mantiene los paquetes. La carpeta del puente manual de versiones anteriores queda separada y no se borra sin migrar.
+- Publicar en GitHub ambos activos de la misma versión: `MalvaDesktop.exe` para el actualizador anterior y `Malva-Setup-<versión>.msi` para completar la instalación. Si el actualizador antiguo solo sustituye el ejecutable, el nuevo cliente ofrece el MSI oficial antes de dar la voz por disponible. El botón de actualizar de las nuevas versiones prefiere el MSI cuando existe. No publicar como estable antes de validar el MSI y la interfaz compatibles.

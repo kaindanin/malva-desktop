@@ -404,6 +404,25 @@ internal sealed class LyraelChatWindow : Form
                     UsePalette(request.Palette);
                 }
                 try{
+                    if(request.Action=="voiceLink"){
+                        if(!ManagedVoiceBridge.Supports(web.Source))return;
+                        var serializer=new JavaScriptSerializer();
+                        const string sessionCheck="(async()=>{try{const r=await fetch('/account/session',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(3000)});return r.ok && typeof (await r.json()).username==='string';}catch{return false;}})()";
+                        var session=await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                            serializer.Serialize(new {expression=sessionCheck,awaitPromise=true,returnByValue=true}));
+                        var parsed=serializer.DeserializeObject(session) as System.Collections.Generic.Dictionary<string,object>;
+                        object raw,allowed;
+                        if(parsed==null || !parsed.TryGetValue("result",out raw))return;
+                        var value=raw as System.Collections.Generic.Dictionary<string,object>;
+                        if(value==null || !value.TryGetValue("value",out allowed) || !Object.Equals(allowed,true) ||
+                           permanent || bridgeDocument!=document || !DesktopPage(web.Source,"voiceLink"))return;
+                        var token=await ManagedVoiceBridge.Start();
+                        if(permanent || bridgeDocument!=document || !DesktopPage(web.Source,"voiceLink"))return;
+                        web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
+                           new { kind="malva-desktop-result", id=request.Id, ok=token!=null,
+                                 voiceToken=token, voicePort=ManagedVoiceBridge.Port }));
+                        return;
+                    }
                     var response=await desktop(request);
                     if(response==null || permanent || bridgeDocument!=document || !DesktopPage(web.Source,request.Action))return;
                     var result=new System.Collections.Generic.Dictionary<string,object>{

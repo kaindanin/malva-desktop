@@ -51,7 +51,10 @@ internal static class LyraelStartupRegistration
                         run.DeleteValue(ValueName,false);
                 }
             }
-            if(args[0]=="--remove") RemoveOwnUpdateFiles(expected);
+            if(args[0]=="--remove"){
+                RemoveOwnUpdateFiles(expected);
+                if(!ManagedVoiceStore.Remove(local,ProgramFolder))return 8;
+            }
             return 0;
         }catch(IOException){return 6;}catch(UnauthorizedAccessException){return 7;}
     }

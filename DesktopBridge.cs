@@ -27,7 +27,7 @@ internal sealed class DesktopRequest
             var result=new DesktopRequest{Id=(string)id,Action=(string)action};
             if(result.Action==ChatNotice.Action)return ReadChatNotice(fields,result);
             if(json.Length>1024)return null;
-            if(result.Action=="get" || result.Action=="getUpdateStatus" || result.Action=="configure" || result.Action=="checkUpdate")
+            if(result.Action=="get" || result.Action=="getUpdateStatus" || result.Action=="configure" || result.Action=="checkUpdate" || result.Action=="voiceLink")
                 return fields.Count==3?result:null;
             if(fields.Count!=4)return null;
             object payload;
