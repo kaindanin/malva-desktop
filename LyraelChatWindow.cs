@@ -377,18 +377,24 @@ internal sealed class LyraelChatWindow : Form
         try{await web.CoreWebView2.ExecuteScriptAsync(script);}catch{}
     }
 
-    bool DesktopPage(Uri source,string action)
+    internal bool DesktopPage(Uri source,string action)
     {
         if(!SameOrigin(source))return false;
         string path=source.AbsolutePath;
         if(path.EndsWith("/",StringComparison.Ordinal))path=path.Substring(0,path.Length-1);
         if(path=="/gui" || path=="/gui/settings")return true;
+        if(path=="/gui/lirael" && action=="voiceLink")return true;
         if(action!="theme" && action!=MemoryVoteNotice.Action && action!=ChatNotice.Action)return false;
         switch(path){
             case "/gui/dashboard":case "/gui/get-started":case "/gui/data-sources":case "/gui/agents":
             case "/gui/logs":case "/gui/our-space":case "/gui/lyrael-relationship":case "/gui/account":return true;
             default:return false;
         }
+    }
+
+    internal bool DesktopSenderAllowed(Uri source,string action)
+    {
+        return DesktopPage(source,"theme") || (action=="voiceLink" && DesktopPage(source,action));
     }
 
     async void OnPageMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e)
@@ -408,7 +414,7 @@ internal sealed class LyraelChatWindow : Form
         }
         if(desktop!=null){
             var request=DesktopRequest.Read(e.WebMessageAsJson);
-            if(request!=null && DesktopPage(senderUri,"theme")){
+            if(request!=null && DesktopSenderAllowed(senderUri,request.Action)){
                 int document=bridgeDocument;
                 bool legacyPalette=request.Action=="theme" && request.Id.StartsWith(LegacyWebPalette.Prefix,StringComparison.Ordinal);
                 // Wait for any queued SPA SourceChanged event, and leave the WebView2 callback before modal dialogs.

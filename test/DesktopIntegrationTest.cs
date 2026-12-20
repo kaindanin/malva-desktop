@@ -465,6 +465,13 @@ setInterval(async()=>{
         WindowPlacement saved=null;
         using(var chat=new LyraelChatWindow(origin,profile,ColorIcon,x=>{throw new Exception("Unexpected local action");},
             new WindowPlacement(normal,false),x=>saved=x,500,desktop:Capture)){
+            var voiceRoom=new Uri(origin,"/gui/lirael?desktop=1");
+            if(!chat.DesktopSenderAllowed(voiceRoom,"voiceLink") || !chat.DesktopPage(voiceRoom,"voiceLink")
+                || chat.DesktopPage(voiceRoom,"configure") || chat.DesktopSenderAllowed(voiceRoom,"configure")
+                || chat.DesktopSenderAllowed(new Uri(origin,"/gui/lirael/other"),"voiceLink")
+                || chat.DesktopSenderAllowed(new Uri("https://example.invalid/gui/lirael"),"voiceLink")
+                || chat.DesktopPage(new Uri(origin,"/gui/dashboard-section"),"voiceLink"))
+                throw new Exception("Main Lirael room must allow only its voice request without extending native controls");
             chat.Present();
             await chat.Initialize();
             await Require(()=>seenGui>0 && lastIcon.R>100 && lastIcon.B<30,"real embedded WebView2 chat using authenticated portrait");
