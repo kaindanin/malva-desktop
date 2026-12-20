@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.WinForms;
 
 internal static class DesktopIntegrationTest
 {
@@ -22,6 +23,48 @@ internal static class DesktopIntegrationTest
     static volatile bool tryWrongRoute,unavailable,legacy;
     static volatile int legacyMode;
     static int servedNewPage,servedFrame,seenRelationship;
+    static WebView2 Embedded(Control parent)
+    {
+        foreach(Control item in parent.Controls){
+            var web=item as WebView2??Embedded(item);
+            if(web!=null)return web;
+        }
+        return null;
+    }
+
+    static async Task ClickDetachedLink(LyraelChatWindow chat,WebView2 web,int y){
+            chat.Activate();web.Focus();
+            var point="\"button\":\"left\",\"clickCount\":1,\"x\":40,\"y\":"+y;
+            await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","{\"type\":\"mousePressed\","+point+"}");
+            await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","{\"type\":\"mouseReleased\","+point+"}");
+        }
+
+    static async Task VerifyDetached(LyraelChatWindow chat,Uri origin)
+    {
+        var web=Embedded(chat);
+        var original=web.Source.AbsoluteUri;
+        await web.CoreWebView2.ExecuteScriptAsync(
+            "document.body.innerHTML='<a href=\"/gui/dashboard-section?section=memory\" target=\"_blank\" rel=\"noopener\" style=\"position:fixed;left:8px;top:8px;width:160px;height:40px;z-index:9999\">Red</a>"+
+            "<a href=\"/gui/browser-window\" target=\"_blank\" rel=\"noopener\" style=\"position:fixed;left:8px;top:56px;width:160px;height:40px;z-index:9999\">Navegador</a>';");
+        await ClickDetachedLink(chat,web,20);
+        await Require(()=>Application.OpenForms.OfType<MalvaDetachedWindow>().Any(w=>w.Text.StartsWith("Red neuronal")&&Embedded(w).Visible),
+            "native WebView2 user click opened a separate top-level network window");
+        await ClickDetachedLink(chat,web,70);
+        await Require(()=>Application.OpenForms.OfType<MalvaDetachedWindow>().Count(w=>Embedded(w).Visible)==2,
+            "browser and network can stay open alongside the original window");
+        var windows=Application.OpenForms.OfType<MalvaDetachedWindow>().ToArray();
+        if(web.Source.AbsoluteUri!=original || windows.Any(w=>w.Owner!=null||!w.ShowInTaskbar)
+            || windows.Select(w=>w.Handle).Distinct().Count()!=2)throw new Exception("Popup replaced the original or was not independent");
+        var target=windows.Single(w=>w.Text.StartsWith("Red neuronal"));
+        var browser=windows.Single(w=>w.Text.StartsWith("Navegador"));
+        if(Embedded(target).Source.AbsolutePath!="/gui/dashboard-section" || Embedded(browser).Source.AbsolutePath!="/gui/browser-window")
+            throw new Exception("Detached route not loaded");
+        target.Location=new Point(target.Left+18,target.Top+13);
+        target.Close();
+        if(!browser.Visible || !chat.Visible || web.Source.AbsoluteUri!=original)
+            throw new Exception("Closing one detached panel affected the remaining windows");
+    }
+
     const string BridgeHtml=@"<script>
        const send=(id,action,extra={})=>chrome.webview.postMessage({kind:'malva-desktop',id,action,...extra});
        const palette=(dark,background,foreground,border,hover)=>({theme:{dark,background,foreground,border,hover}});
@@ -166,6 +209,12 @@ setInterval(async()=>{
                             Interlocked.Increment(ref seenRelationship);
                             var fixedPage=System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Relación con Malva (fixture)</title>");
                             output.ContentType="text/html; charset=utf-8";output.ContentLength64=fixedPage.Length;output.OutputStream.Write(fixedPage,0,fixedPage.Length);
+                        }
+                    }else if(path=="/gui/dashboard-section" || path=="/gui/browser-window"){
+                        if((request.Request.Headers["Cookie"]??"").IndexOf("qa=yes",StringComparison.Ordinal)<0)output.StatusCode=401;
+                        else{
+                            var panel=System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Panel de ensayo</title><p>Ventana auxiliar.</p>");
+                            output.ContentType="text/html; charset=utf-8";output.ContentLength64=panel.Length;output.OutputStream.Write(panel,0,panel.Length);
                         }
                     }else if(path=="/gui/" && unavailable){
                         output.StatusCode=503;
@@ -478,7 +527,9 @@ setInterval(async()=>{
             chat.Hide();
             chat.PresentMemoryVotes();
             await Require(()=>chat.Visible && seenRelationship>votes,"native vote click target opens fixed same-origin Relación con Malva with existing session");
+            await VerifyDetached(chat,origin);
             chat.ClosePermanently();
+            if(Application.OpenForms.OfType<MalvaDetachedWindow>().Any())throw new Exception("Detached window survived app exit");
         }
         var previous=saved;
         using(var reopened=new LyraelChatWindow(origin,profile,ColorIcon,x=>{},previous,x=>saved=x,500)){

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -27,6 +28,7 @@ internal sealed class LyraelChatWindow : Form
     readonly string localClickToken=Guid.NewGuid().ToString("N");
     readonly Action<WindowPlacement> savePlacement;
     readonly WebView2 web;
+    readonly List<MalvaDetachedWindow> detached=new List<MalvaDetachedWindow>();
     readonly Label status;
     readonly TableLayoutPanel recovery;
     readonly Button retry,compatibilityButton;
@@ -336,8 +338,27 @@ internal sealed class LyraelChatWindow : Form
             return;
         }
         var url=ParseUri(e.Uri);
-        if(SameOrigin(url)){web.CoreWebView2.Navigate(url.AbsoluteUri);return;}
+        if(SameOrigin(url)){
+            var title=MalvaDetachedWindow.TitleFor(url);
+            if(title!=null){
+                var frame=e.OriginalSourceFrameInfo;
+                if(frame!=null && !SameOrigin(ParseUri(frame.Source)))return;
+                OpenDetached(url,title);
+                return;
+            }
+        }
+        // A popup must never replace the user's chat.
         OpenExternal(url);
+    }
+
+    async void OpenDetached(Uri url,string title)
+    {
+        if(permanent || detached.Count>=12)return;
+        var popup=new MalvaDetachedWindow(title,server,Icon,windowPalette??TrayPalette.Fallback());
+        detached.Add(popup);
+        popup.FormClosed+=delegate{detached.Remove(popup);};
+        popup.Show(); // intentionally ownerless: independent taskbar window/move/minimize
+        await popup.Open(web.CoreWebView2.Environment,url);
     }
 
     async void BeginPortraitRefresh(){await RefreshPortrait();}
@@ -539,8 +560,100 @@ internal sealed class LyraelChatWindow : Form
     internal void ClosePermanently()
     {
         SavePosition();
-        permanent=true;iconTimer.Stop();iconTimer.Dispose();ApplyIcon(null,null);
+        permanent=true;
+        foreach(var popup in detached.ToArray())popup.Close();
+        detached.Clear();
+        iconTimer.Stop();iconTimer.Dispose();ApplyIcon(null,null);
         Dispose();
+    }
+}
+
+internal sealed class MalvaDetachedWindow : Form
+{
+    readonly Uri origin;
+    readonly WebView2 reader;
+    readonly Label state;
+    readonly Icon mark;
+    readonly TrayPalette palette;
+
+    internal MalvaDetachedWindow(string title,Uri origin,Icon icon,TrayPalette palette)
+    {
+        this.origin=origin;
+        this.palette=palette;
+        Text=title+" | Malva";
+        StartPosition=FormStartPosition.WindowsDefaultLocation;
+        MinimumSize=new Size(400,300);
+        var area=Screen.PrimaryScreen.WorkingArea;
+        Size=new Size(Math.Min(1000,Math.Max(400,area.Width-80)),Math.Min(760,Math.Max(300,area.Height-70)));
+        ShowInTaskbar=true;
+        mark=icon==null?null:(Icon)icon.Clone();
+        if(mark!=null)Icon=mark;
+        reader=new WebView2{Dock=DockStyle.Fill,Visible=false,AllowExternalDrop=false};
+        state=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,Text="Cargando Malva."};
+        Controls.Add(reader);
+        Controls.Add(state);
+    }
+
+    protected override void OnHandleCreated(EventArgs args)
+    {
+        base.OnHandleCreated(args);
+        NativeWindowChrome.Apply(Handle,palette,SystemInformation.HighContrast);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if(disposing && mark!=null)mark.Dispose();
+    }
+
+    internal static string TitleFor(Uri target)
+    {
+        switch(target.AbsolutePath.TrimEnd('/')){
+            case "/gui/dashboard-section":
+                var section=target.Query.TrimStart('?').Split('&').FirstOrDefault(x=>x.StartsWith("section=",StringComparison.Ordinal));
+                switch(section){
+                    case "section=memory": return "Red neuronal";
+                    case "section=tools": return "Herramientas";
+                    case "section=workshop": return "Tareas";
+                    case "section=tracking": return "Seguimientos";
+                    default: return "Panel de control";
+                }
+            case "/gui/browser-window": return "Navegador";
+            case "/gui/lyrael-relationship": return "Relación";
+            default: return null;
+        }
+    }
+
+    bool SameOrigin(string address)
+    {
+        Uri target;
+        return Uri.TryCreate(address,UriKind.Absolute,out target) && target.UserInfo=="" &&
+            target.Scheme==origin.Scheme && target.Port==origin.Port &&
+            String.Equals(target.Host,origin.Host,StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal async Task Open(CoreWebView2Environment environment,Uri url)
+    {
+        try{
+            await reader.EnsureCoreWebView2Async(environment);
+            if(IsDisposed)return;
+            var core=reader.CoreWebView2;
+            core.Settings.AreDevToolsEnabled=false;
+            core.Settings.AreHostObjectsAllowed=false;
+            // Do not install the main native bridge into background panels.
+            core.Settings.IsWebMessageEnabled=false;
+            core.NavigationStarting+=delegate(object sender,CoreWebView2NavigationStartingEventArgs e){
+                if(!SameOrigin(e.Uri)) e.Cancel=true;
+            };
+            core.NewWindowRequested+=delegate(object sender,CoreWebView2NewWindowRequestedEventArgs e){e.Handled=true;};
+            core.LaunchingExternalUriScheme+=delegate(object sender,CoreWebView2LaunchingExternalUriSchemeEventArgs e){e.Cancel=true;};
+            core.NavigationCompleted+=delegate(object sender,CoreWebView2NavigationCompletedEventArgs e){
+                if(IsDisposed)return;
+                if(e.IsSuccess && e.HttpStatusCode<400){state.Hide();reader.Show();}
+                else {reader.Hide();state.Text="No se pudo abrir esta vista de Malva.";state.Show();}
+            };
+            core.Navigate(url.AbsoluteUri);
+        }catch(Exception){if(!IsDisposed)state.Text="No se pudo abrir esta vista de Malva.";}
     }
 }
 
