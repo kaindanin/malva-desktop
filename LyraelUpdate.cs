@@ -137,10 +137,44 @@ internal static class LyraelUpdate
     static Process Run(string path,string flags)
     { return Process.Start(new ProcessStartInfo(path,flags){UseShellExecute=false,CreateNoWindow=true}); }
 
-    static async Task<bool> OfferInstaller(IWin32Window owner,Release installer,Func<bool> startHidden)
+    const string ClickKind="malva-msi-update-click";
+
+    internal static string ClickScript(string token,string origin)
+    {
+        var encode=new JavaScriptSerializer();
+        return @"(() => {
+  if(window!==window.top||location.origin!=="+encode.Serialize(origin)+@"||typeof chrome?.webview?.postMessage!=='function')return;
+  const post=chrome.webview.postMessage.bind(chrome.webview);
+  window.addEventListener('click',ev=>{
+    if(!ev.isTrusted||ev.defaultPrevented||ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||
+       !/^\/gui(?:\/|$)/.test(location.pathname)||!(ev.target instanceof Element))return;
+    const button=ev.target.closest('button[data-malva-update-version]');
+    const version=button?.getAttribute('data-malva-update-version');
+    if(!version||button.disabled||!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version))return;
+    ev.preventDefault();ev.stopImmediatePropagation();
+    post({kind:'"+ClickKind+@"',token:"+encode.Serialize(token)+@",version});
+  },true);
+})();";
+    }
+
+    internal static string ReadClick(string json,string token)
+    {
+        if(String.IsNullOrEmpty(json)||json.Length>256||String.IsNullOrEmpty(token)||json.IndexOf(token,StringComparison.Ordinal)<0)return null;
+        try{
+            var fields=new JavaScriptSerializer{MaxJsonLength=256,RecursionLimit=3}.DeserializeObject(json)
+                as System.Collections.Generic.Dictionary<string,object>;
+            object kind,key,version;
+            if(fields!=null && fields.Count==3 && fields.TryGetValue("kind",out kind) && (kind as string)==ClickKind &&
+               fields.TryGetValue("token",out key) && (key as string)==token && fields.TryGetValue("version",out version) &&
+               TagPattern.IsMatch("v"+(version as string)))return version as string;
+        }catch(ArgumentException){}catch(InvalidOperationException){}
+        return null;
+    }
+
+    static async Task<bool> OfferInstaller(IWin32Window owner,Release installer,Func<bool> startHidden,bool confirmedClick=false)
     {
         string version=installer.Version.ToString(3);
-        if(MessageBox.Show(owner,"¿Instalar Malva "+version+"? Se descargarán todos los componentes de la aplicación de Windows, incluidos los archivos de voz que instala Malva. Se cerrará y volverá a abrir solo esta aplicación. Tus sesiones, ajustes y paquetes de voz se conservan.",
+        if(!confirmedClick && MessageBox.Show(owner,"¿Instalar Malva "+version+"? Se descargarán todos los componentes de la aplicación de Windows, incluidos los archivos de voz que instala Malva. Se cerrará y volverá a abrir solo esta aplicación. Tus sesiones, ajustes y paquetes de voz se conservan.",
             "Actualizar Malva",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
         string stage=MsiDesktopUpdate.CreateStage();
         try {
@@ -163,7 +197,7 @@ internal static class LyraelUpdate
         }
     }
 
-    internal static async Task<bool> OfferAsync(IWin32Window owner=null,Func<bool> startHidden=null)
+    internal static async Task<bool> OfferAsync(IWin32Window owner=null,Func<bool> startHidden=null,string clickedVersion=null)
     {
         using(var client=NewClient()){
             client.MaxResponseContentBufferSize=MaxMetadata;
@@ -171,8 +205,11 @@ internal static class LyraelUpdate
             Release installer;
             var current=new Version(Installed.Major,Installed.Minor,Installed.Build);
             bool msiManaged=MsiDesktopUpdate.IsMsiChannel(Application.ExecutablePath);
+            if(clickedVersion!=null && !msiManaged)
+                throw new InvalidDataException("La actualizacion directa requiere la instalacion MSI de Malva.");
             using(var meta=await Fetch(client,new Uri(Api),false)){
                 if(meta.StatusCode==HttpStatusCode.NotFound) {
+                    if(clickedVersion!=null)throw new InvalidDataException("Ya no hay una actualizacion disponible.");
                     MessageBox.Show(owner,"No hay una versión estable publicada en GitHub.","Malva");
                     return false;
                 }
@@ -192,7 +229,9 @@ internal static class LyraelUpdate
                 }
                 update=msiManaged?null:Decode(json,Installed);
             }
-            if(installer!=null)return await OfferInstaller(owner,installer,startHidden);
+            if(clickedVersion!=null && (installer==null || installer.Version.ToString(3)!=clickedVersion || installer.Version<=current))
+                throw new InvalidDataException("Ha cambiado la version publicada. Vuelve a pulsar la flecha cuando aparezca.");
+            if(installer!=null)return await OfferInstaller(owner,installer,startHidden,clickedVersion!=null);
             if(update==null){MessageBox.Show(owner,"Ya tienes la última versión estable ("+Installed.ToString(3)+").","Malva");return false;}
             if(MessageBox.Show(owner,"Está disponible Malva "+update.Version+".\n\n"+
                 "Se descargará desde GitHub y se reiniciará solo esta aplicación. ¿Instalar ahora?",

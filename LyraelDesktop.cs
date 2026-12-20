@@ -182,10 +182,13 @@ internal sealed class LyraelDesktop : ApplicationContext
                     Configure();
                     break;
                 case "checkUpdate":
+                case "installClickedUpdate":
+                    if(request.Action=="installClickedUpdate" && String.IsNullOrEmpty(request.Revision))break;
                     if(updating || configuring || showingConsent){error="Ya hay una operación de escritorio en curso.";break;}
                     updating=true;
                     try{
-                        if(await LyraelUpdate.OfferAsync(SettingsOwner(),()=>chat==null || chat.StartHiddenAfterUpdate)){
+                        if(await LyraelUpdate.OfferAsync(SettingsOwner(),()=>chat==null || chat.StartHiddenAfterUpdate,
+                            request.Action=="installClickedUpdate"?request.Revision:null)){
                             // Apply waits for this process to exit before opening the new window.
                             if(chat!=null)chat.SavePosition();
                             ExitThread();

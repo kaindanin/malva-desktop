@@ -459,6 +459,15 @@ setInterval(async()=>{
     static async Task Verify(Uri uri,string profile)
     {
         if(!WindowPlacement.SelfTest())throw new Exception("monitor/unit");
+        const string updateToken="0123456789abcdef0123456789abcdef";
+        const string click="{\"kind\":\"malva-msi-update-click\",\"token\":\""+updateToken+"\",\"version\":\"0.1.20\"}";
+        if(LyraelUpdate.ReadClick(click,updateToken)!="0.1.20" || LyraelUpdate.ReadClick(click,Guid.NewGuid().ToString("N"))!=null
+            || LyraelUpdate.ReadClick(click.Replace("0.1.20","0.1.20-preview"),updateToken)!=null
+            || LyraelUpdate.ReadClick(click.Insert(click.Length-1,",\"url\":\"https://example.invalid\""),updateToken)!=null
+            || DesktopRequest.Read("{\"kind\":\"malva-desktop\",\"id\":\"forged\",\"action\":\"installClickedUpdate\"}")!=null)
+            throw new Exception("Silent MSI update requires its exact native click message and document token");
+        Console.WriteLine("Passed: trusted update click parser rejects forged ordinary bridge calls, wrong tokens, prereleases and extra URLs");
+
         var origin=new Uri(uri,"/gui/");
         var normal=Screen.PrimaryScreen.WorkingArea;
         normal=new Rectangle(normal.X+80,normal.Y+70,Math.Min(620,normal.Width-100),Math.Min(520,normal.Height-90));

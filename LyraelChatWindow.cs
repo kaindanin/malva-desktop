@@ -197,6 +197,12 @@ internal sealed class LyraelChatWindow : Form
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreHostObjectsAllowed=false;
             core.Settings.IsWebMessageEnabled=true;
+            if(desktop!=null && ManagedVoiceBridge.Supports(server)){
+                try{await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    LyraelUpdate.ClickScript(localClickToken,server.GetLeftPart(UriPartial.Authority)));}
+                catch(Exception){/* The existing settings update remains available. */}
+                if(permanent)return;
+            }
             if(runClickedLocal!=null){
                 try{await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     LocalActionConsent.ClickScript(localClickToken,server.GetLeftPart(UriPartial.Authority)));}
@@ -384,6 +390,7 @@ internal sealed class LyraelChatWindow : Form
         if(path.EndsWith("/",StringComparison.Ordinal))path=path.Substring(0,path.Length-1);
         if(path=="/gui" || path=="/gui/settings")return true;
         if(path=="/gui/lirael" && action=="voiceLink")return true;
+        if(action=="getUpdateStatus" && IsUpdatePage(source))return true;
         if(action!="theme" && action!=MemoryVoteNotice.Action && action!=ChatNotice.Action)return false;
         switch(path){
             case "/gui/dashboard":case "/gui/get-started":case "/gui/data-sources":case "/gui/agents":
@@ -394,13 +401,36 @@ internal sealed class LyraelChatWindow : Form
 
     internal bool DesktopSenderAllowed(Uri source,string action)
     {
-        return DesktopPage(source,"theme") || (action=="voiceLink" && DesktopPage(source,action));
+        return DesktopPage(source,"theme") ||
+            ((action=="voiceLink" || action=="getUpdateStatus") && DesktopPage(source,action));
+    }
+
+    bool IsUpdatePage(Uri source)
+    {
+        return SameOrigin(source) && ManagedVoiceBridge.Supports(source) &&
+            (source.AbsolutePath=="/gui" || source.AbsolutePath.StartsWith("/gui/",StringComparison.Ordinal));
     }
 
     async void OnPageMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e)
     {
         var senderUri=ParseUri(e.Source);
         if(permanent || !SameOrigin(senderUri) || !SameOrigin(web.Source))return;
+        if(desktop!=null && IsUpdatePage(senderUri) && IsUpdatePage(web.Source)){
+            var updateVersion=LyraelUpdate.ReadClick(e.WebMessageAsJson,localClickToken);
+            if(updateVersion!=null){
+                int document=bridgeDocument;
+                await Task.Yield();
+                if(permanent || bridgeDocument!=document || !Visible || WindowState==FormWindowState.Minimized ||
+                   !IsUpdatePage(web.Source))return;
+                try{
+                    var response=await desktop(new DesktopRequest{Id="update-click",Action="installClickedUpdate",Revision=updateVersion});
+                    if(!permanent && bridgeDocument==document && IsUpdatePage(web.Source) && response!=null && !response.ok)
+                        web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
+                            new {kind="malva-msi-update-result",error=response.error}));
+                }catch{}
+                return;
+            }
+        }
         if(runClickedLocal!=null && senderUri.AbsolutePath.TrimEnd('/')=="/gui"){
             var intent=LocalActionConsent.ReadClick(e.WebMessageAsJson,localClickToken);
             if(intent!=null){
