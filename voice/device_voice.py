@@ -108,7 +108,7 @@ def install(root,kind,compute='cpu'):
 
 class Service(ThreadingHTTPServer):
  daemon_threads=True
- def __init__(self,address,root,token,origin):
+ def __init__(self,address,root,token,origin,managed=False):
   self.root,self.token,self.origin=root,token,origin
   self.job=None
   self.error=None
@@ -120,8 +120,44 @@ class Service(ThreadingHTTPServer):
   self.xtts=None
   self.xtts_compute=None
   self.xtts_last=0
+  self.managed=managed
+  self.resident_mode=None
+  self.resident_event=threading.Event()
+  self.resident_loading=False
+  self.resident_error=None
   super().__init__(address,Handler)
   threading.Thread(target=self.trim,daemon=True).start()
+  if managed:
+   threading.Thread(target=self.resident_loop,daemon=True).start()
+
+ def pin(self,mode):
+  self.resident_mode=mode
+  self.resident_error=None
+  self.resident_event.set()
+
+ def resident_loop(self):
+  while True:
+   self.resident_event.wait()
+   self.resident_event.clear()
+   with self.render_lock:
+    mode=self.resident_mode
+    if mode is None:
+     if self.xtts: self.stop_xtts()
+     continue
+    if self.xtts_compute==mode and self.xtts and self.xtts.poll() is None:
+     continue
+    self.resident_loading=True
+    try:
+     folder=engine_root(self.root,"xtts",mode)
+     self.render_xtts(str(folder/"venv/Scripts/python.exe"),folder/"model",mode,{"preload":True})
+    except MemoryError:
+     self.resident_error="gpu_unavailable"
+    except (OSError,ValueError,RuntimeError,sp.SubprocessError):
+     self.resident_error="preload_failed"
+    finally:
+     self.resident_loading=False
+    if self.resident_mode!=mode:
+     self.resident_event.set()
 
  def trim(self):
   while True:
@@ -129,7 +165,7 @@ class Service(ThreadingHTTPServer):
    with self.render_lock:
     if self.piper and time.monotonic()-self.piper_last>180:
      self.piper.kill(); self.piper.wait(); self.piper=None
-    if self.xtts and time.monotonic()-self.xtts_last>50:
+    if self.xtts and self.resident_mode is None and time.monotonic()-self.xtts_last>50:
      self.stop_xtts()
 
  def stop_xtts(self):
@@ -148,6 +184,7 @@ class Service(ThreadingHTTPServer):
   if not self.xtts:
    env={**os.environ,"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","CUDA_VISIBLE_DEVICES":"",
         "OMP_NUM_THREADS":"4","MKL_NUM_THREADS":"4"}
+   env["MALVA_XTTS_PARENT"]=str(os.getpid())
    if compute=="gpu":
     env.pop("CUDA_VISIBLE_DEVICES",None)
    self.xtts=sp.Popen([executable,"-I",str(QUALITY),str(model),"--worker",*(["--gpu"] if compute=="gpu" else [])],
@@ -167,6 +204,9 @@ class Service(ThreadingHTTPServer):
    if not count:
     if worker.wait(timeout=2)==17: raise MemoryError("gpu")
     raise RuntimeError("synthesis")
+   if body=={"preload":True} and count==1 and worker.stdout.read(1)==b"R":
+    self.xtts_last=time.monotonic()
+    return b""
    if not 44<=count<=4000000: raise ValueError("wave")
    data=worker.stdout.read(count)
    if len(data)!=count: raise ValueError("wave")
@@ -192,13 +232,17 @@ class Service(ThreadingHTTPServer):
    return True
 
  def render(self,kind,compute,body):
-  if not self.render_lock.acquire(blocking=False): raise RuntimeError("busy")
+  wait_for_preload=kind=="xtts" and self.resident_loading and self.resident_mode==compute
+  if not self.render_lock.acquire(timeout=58 if wait_for_preload else 0): raise RuntimeError("busy")
+  if kind=="xtts" and self.resident_mode==compute and self.resident_error=="gpu_unavailable":
+   # Explicit use may retry if the GPU now has space.
+   self.resident_error=None
   try:
    folder=engine_root(self.root,kind,compute)
    executable=str(folder/"venv/Scripts/python.exe")
    model=folder/"model"
    if kind in PIPER_FILES:
-    if self.xtts: self.stop_xtts()
+    if self.xtts and self.resident_mode is None: self.stop_xtts()
     if self.piper and self.piper.poll() is None and self.piper_kind!=kind:
      self.piper.kill(); self.piper.wait(); self.piper=None
     if not self.piper or self.piper.poll() is not None:
@@ -219,8 +263,13 @@ class Service(ThreadingHTTPServer):
      return data
     finally:
      stop.cancel()
-   return self.render_xtts(executable,model,compute,body)
-  finally: self.render_lock.release()
+   audio=self.render_xtts(executable,model,compute,body)
+   if self.resident_mode==compute: self.resident_error=None
+   return audio
+  finally:
+   if self.resident_mode is not None and kind=="xtts" and self.resident_mode!=compute:
+    self.resident_event.set()
+   self.render_lock.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -242,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
   self.end_headers()
   if data: self.wfile.write(data)
  def do_OPTIONS(self):
-  if not self.address_ok() or self.path not in ("/status","/install","/synthesize"):
+  if not self.address_ok() or self.path not in ("/status","/install","/synthesize","/resident"):
    return self.result(403)
   self.send_response(204)
   self.send_header("Access-Control-Allow-Origin",self.server.origin)
@@ -261,16 +310,24 @@ class Handler(BaseHTTPRequestHandler):
    state[k]=json.loads((engine_root(self.server.root,k,mode)/"ready.json").read_text(encoding="utf-8"))["voices"]
    compute.setdefault(k,[]).append(mode)
   return self.result(200,json.dumps({"installed":state,"compute":compute,"job":self.server.job,"error":self.server.error,"busy":self.server.render_lock.locked(),
+                                    "resident":self.server.resident_mode,"preparing":self.server.resident_loading,"warmError":self.server.resident_error,
                                     "cuda":bool(shutil.which("nvidia-smi.exe"))}).encode())
  def do_POST(self):
   if not self.auth(): return self.result(403)
-  if self.path not in ("/install","/synthesize"): return self.result(404)
+  if self.path not in ("/install","/synthesize","/resident"): return self.result(404)
   try:
    n=int(self.headers.get("Content-Length","0"))
    if self.headers.get("Content-Type")!="application/json" or not 1<=n<=10000: return self.result(400)
    self.connection.settimeout(8)
    data=json.loads(self.rfile.read(n))
    if not isinstance(data,dict): return self.result(400)
+   if self.path=="/resident":
+    if not self.server.managed: return self.result(404)
+    mode=data.get("compute")
+    if set(data)!={"compute"} or mode not in (None,"cpu","gpu"): return self.result(400)
+    if mode is not None and ("xtts",mode) not in installed(self.server.root): return self.result(409)
+    self.server.pin(mode)
+    return self.result(202)
    kind=data.get("engine")
    if not isinstance(kind,str) or kind not in MODELS: return self.result(400)
    compute=data.get('compute','cpu')
@@ -331,6 +388,6 @@ if __name__=="__main__":
     k32.CloseHandle(parent)
     os._exit(0)
    threading.Thread(target=watch_parent,daemon=True).start()
-  Service(("127.0.0.1",args.port),root,token,ORIGIN).serve_forever()
+  Service(("127.0.0.1",args.port),root,token,ORIGIN,managed=args.parent is not None and args.port==18747).serve_forever()
  else:
   print(token)

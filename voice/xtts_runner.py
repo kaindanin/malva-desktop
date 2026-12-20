@@ -3,8 +3,39 @@ import json
 from contextlib import redirect_stdout
 from io import BytesIO
 from pathlib import Path
+import os
 import sys
+import threading
 import wave
+
+
+def watch_bridge():
+    value=os.environ.get("MALVA_XTTS_PARENT")
+    if value is None:
+        return
+    if os.name!="nt" or not value.isdecimal() or int(value)<=0:
+        raise SystemExit(4)
+    import ctypes
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    kernel.OpenProcess.argtypes=(wintypes.DWORD,wintypes.BOOL,wintypes.DWORD)
+    kernel.OpenProcess.restype=wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes=(wintypes.HANDLE,wintypes.DWORD)
+    kernel.CloseHandle.argtypes=(wintypes.HANDLE,)
+    handle=kernel.OpenProcess(0x00100000,False,int(value))
+    if not handle:
+        raise SystemExit(4)
+    def watch():
+        kernel.WaitForSingleObject(handle,0xffffffff)
+        kernel.CloseHandle(handle)
+        os._exit(0)
+    threading.Thread(target=watch,daemon=True).start()
+
+
+# Register exit before importing Torch or loading weights.
+if __name__=="__main__":
+    watch_bridge()
+
 import numpy as np
 import torch
 
@@ -62,9 +93,14 @@ def main():
             # Load only while a validated synthesis request is actually pending.
             if model is None:
                 model=load_model(directory,use_gpu)
+            options=json.loads(line)
+            if options=={"preload":True}:
+                protocol.write(b"\x00\x00\x00\x01R")
+                protocol.flush()
+                continue
             audio=BytesIO()
             try:
-                synthesize(model,json.loads(line),audio)
+                synthesize(model,options,audio)
             except torch.cuda.OutOfMemoryError:
                 raise SystemExit(17) from None
             data=audio.getvalue()

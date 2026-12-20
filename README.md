@@ -55,3 +55,7 @@ Para el ensayo de escritorio con una web local ficticia y un perfil aislado, añ
 - XTTS conserva el mismo motor, voz y calidad. El puente reutiliza un único proceso por modo CPU/NVIDIA y lo descarga tras unos 50 segundos sin síntesis.
 - En la RTX 3090 con Qwen residente, una primera frase tardó 20,08 s en frío y una segunda 1,39 s en caliente, con ~2,4 GiB libres. No son tiempos de llamada completa.
 - La actualización del MSI conserva los paquetes de voz ya instalados y actualiza el icono nativo con el retrato disponible.
+
+### XTTS residente en escritorio
+- Malva espera una cuenta autenticada y respeta el motor XTTS local seleccionado. Precarga sin generar voz ni guardar texto; cerrar una llamada o dejar la app en la bandeja no libera el modelo. Al cerrar el proceso nativo, el auxiliar y el trabajador terminan y devuelven memoria a Windows. No se toca Ollama/Qwen.
+- Prueba separada en Windows con RTX 3090: precarga 18,02 s; después de 56 s sin hablar, primera síntesis 1,71 s. 2526 MiB libres con Qwen y XTTS; 4735 MiB al cerrar el proceso, con Qwen todavía residente. La latencia de dictado y Qwen es independiente.
