@@ -14,6 +14,12 @@ import threading
 import time
 from urllib.request import urlopen
 
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from device_whisper import MODELS as WHISPER_MODELS, installed as whisper_installed, MAX_LINE as WHISPER_MAX, cuda_available as whisper_cuda
+from dictation_calls import DictationCalls
+
+CALL_VOICE_ROUTES=("/call-voice/prepare","/call-voice/release","/call-voice/keepalive")
+DICTATION_ROUTES=("/dictation/install","/dictation/prepare","/dictation/turn","/dictation/release","/dictation/keepalive")
 PORT=18746
 ORIGIN="https://servidor.taild9ba7a.ts.net:8444"
 PIPER="https://huggingface.co/rhasspy/piper-voices/resolve/c6f97394e50f7b497d4c739188a49a0f1b532767/es/es_ES/sharvard/medium/"
@@ -40,6 +46,7 @@ MODELS={
  }
 }
 FLAGS=getattr(sp,"CREATE_NO_WINDOW",0)
+PYTHON_NAME=Path("venv/Scripts/python.exe")
 QUICK=Path(__file__).with_name("device_piper.py")
 QUALITY=Path(__file__).with_name("xtts_runner.py")
 
@@ -121,6 +128,9 @@ class Service(ThreadingHTTPServer):
   self.xtts_compute=None
   self.xtts_last=0
   self.managed=managed
+  self.dictation=DictationCalls(root,Path(__file__).with_name("device_whisper.py")) if managed else None
+  self.call_voice=None
+  self.closed_calls={}
   self.resident_mode=None
   self.resident_event=threading.Event()
   self.resident_loading=False
@@ -162,11 +172,89 @@ class Service(ThreadingHTTPServer):
  def trim(self):
   while True:
    time.sleep(5)
+   if self.dictation: self.dictation.expire()
+   lease=self.call_voice
+   if lease and time.monotonic()-lease[2]>600:
+    self.free_call_voice(lease[0])
    with self.render_lock:
-    if self.piper and time.monotonic()-self.piper_last>180:
+    if self.piper and time.monotonic()-self.piper_last>180 and not self.call_voice:
      self.piper.kill(); self.piper.wait(); self.piper=None
     if self.xtts and self.resident_mode is None and time.monotonic()-self.xtts_last>50:
      self.stop_xtts()
+
+ def prepare_call_voice(self,session,kind,compute):
+  if kind not in (*PIPER_FILES,"xtts") or compute not in ("cpu","gpu") or (kind,compute) not in installed(self.root):
+   raise ValueError("voice")
+  with self.guard:
+   now=time.monotonic()
+   self.closed_calls={key:t for key,t in self.closed_calls.items() if now-t<110}
+   if session in self.closed_calls or self.call_voice:
+    raise RuntimeError("voice in use or call closed")
+   self.call_voice=(session,kind,now)
+   self.resident_mode=compute if kind=="xtts" else None
+  try:
+   with self.render_lock:
+    if not self.call_voice or self.call_voice[0]!=session or session in self.closed_calls: raise RuntimeError("closed")
+    folder=engine_root(self.root,kind,compute)
+    if kind=="xtts":
+     self.render_xtts(str(folder/PYTHON_NAME),folder/"model",compute,{"preload":True})
+    else:
+     self.piper_request(kind,folder,{"preload":True})
+    if not self.call_voice or self.call_voice[0]!=session or session in self.closed_calls: raise RuntimeError("closed")
+  except Exception:
+   self.free_call_voice(session)
+   raise
+
+ def free_call_voice(self,session):
+  with self.guard:
+   self.closed_calls[session]=time.monotonic()
+   if len(self.closed_calls)>256: self.closed_calls.pop(next(iter(self.closed_calls)))
+   if not self.call_voice or self.call_voice[0]!=session: return
+   # Interrupt physical loading/synthesis before taking the render lock.
+   worker=self.xtts if self.call_voice[1]=="xtts" else self.piper
+   if worker:
+    try: worker.kill()
+    except OSError: pass
+  with self.render_lock:
+   with self.guard:
+    if not self.call_voice or self.call_voice[0]!=session: return
+    self.resident_mode=None
+    if self.call_voice[1]=="xtts":
+     self.stop_xtts()
+    elif self.piper:
+     self.piper.wait(timeout=5)
+     self.piper.stdin.close()
+     self.piper.stdout.close()
+     self.piper=None
+    self.call_voice=None
+
+ def piper_request(self,kind,folder,body):
+  if self.xtts and self.resident_mode is None: self.stop_xtts()
+  if self.piper and self.piper_kind!=kind:
+   self.piper.kill(); self.piper.wait(); self.piper=None
+  if not self.piper or self.piper.poll() is not None:
+   self.piper_kind=kind
+   self.piper=sp.Popen([str(folder/PYTHON_NAME),"-I",str(QUICK),str(folder/"model"),PIPER_FILES[kind]],stdin=sp.PIPE,stdout=sp.PIPE,
+       stderr=sp.DEVNULL,creationflags=FLAGS)
+  if self.call_voice and self.call_voice[0] in self.closed_calls:
+   self.piper.kill()
+   raise RuntimeError('call closed')
+  self.piper_last=time.monotonic()
+  self.piper.stdin.write(json.dumps(body,ensure_ascii=True).encode()+b"\n")
+  self.piper.stdin.flush()
+  stop=threading.Timer(20,self.piper.kill)
+  stop.daemon=True
+  stop.start()
+  try:
+   count=int.from_bytes(self.piper.stdout.read(4),"big")
+   if body=={"preload":True} and count==1 and self.piper.stdout.read(1)==b"R": return b""
+   if not 44<=count<=4000000: raise ValueError("wave")
+   data=self.piper.stdout.read(count)
+   if len(data)!=count: raise ValueError("wave")
+   return data
+  finally:
+   stop.cancel()
+   stop.join()
 
  def stop_xtts(self):
   worker,self.xtts=self.xtts,None
@@ -191,6 +279,9 @@ class Service(ThreadingHTTPServer):
       stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,env=env,creationflags=FLAGS)
    self.xtts_compute=compute
   worker=self.xtts
+  if self.call_voice and self.call_voice[0] in self.closed_calls:
+   self.stop_xtts()
+   raise RuntimeError('call closed')
   def kill():
    try: worker.kill()
    except OSError: pass
@@ -241,28 +332,10 @@ class Service(ThreadingHTTPServer):
    folder=engine_root(self.root,kind,compute)
    executable=str(folder/"venv/Scripts/python.exe")
    model=folder/"model"
+   if self.call_voice and (self.call_voice[1]!=kind or self.call_voice[0] in self.closed_calls):
+    raise RuntimeError('voice leased to a call')
    if kind in PIPER_FILES:
-    if self.xtts and self.resident_mode is None: self.stop_xtts()
-    if self.piper and self.piper.poll() is None and self.piper_kind!=kind:
-     self.piper.kill(); self.piper.wait(); self.piper=None
-    if not self.piper or self.piper.poll() is not None:
-     self.piper_kind=kind
-     self.piper=sp.Popen([executable,"-I",str(QUICK),str(model),PIPER_FILES[kind]],stdin=sp.PIPE,stdout=sp.PIPE,
-        stderr=sp.DEVNULL,creationflags=FLAGS)
-    self.piper_last=time.monotonic()
-    self.piper.stdin.write(json.dumps(body,ensure_ascii=True).encode()+b"\n")
-    self.piper.stdin.flush()
-    stop=threading.Timer(20,self.piper.kill)
-    stop.daemon=True
-    stop.start()
-    try:
-     count=int.from_bytes(self.piper.stdout.read(4),"big")
-     if not 44<=count<=4000000: raise ValueError("wave")
-     data=self.piper.stdout.read(count)
-     if len(data)!=count: raise ValueError("wave")
-     return data
-    finally:
-     stop.cancel()
+    return self.piper_request(kind,folder,body)
    audio=self.render_xtts(executable,model,compute,body)
    if self.resident_mode==compute: self.resident_error=None
    return audio
@@ -291,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
   self.end_headers()
   if data: self.wfile.write(data)
  def do_OPTIONS(self):
-  if not self.address_ok() or self.path not in ("/status","/install","/synthesize","/resident"):
+  if not self.address_ok() or self.path not in ("/status","/install","/synthesize","/resident",*DICTATION_ROUTES,*CALL_VOICE_ROUTES):
    return self.result(403)
   self.send_response(204)
   self.send_header("Access-Control-Allow-Origin",self.server.origin)
@@ -311,16 +384,56 @@ class Handler(BaseHTTPRequestHandler):
    compute.setdefault(k,[]).append(mode)
   return self.result(200,json.dumps({"installed":state,"compute":compute,"job":self.server.job,"error":self.server.error,"busy":self.server.render_lock.locked(),
                                     "resident":self.server.resident_mode,"preparing":self.server.resident_loading,"warmError":self.server.resident_error,
-                                    "cuda":bool(shutil.which("nvidia-smi.exe"))}).encode())
+                                    "cuda":bool(shutil.which("nvidia-smi.exe")),"callSession":self.server.managed,"whisperCuda":bool(self.server.dictation and whisper_cuda(self.server.root)),
+                                    "whisper": [size for size in WHISPER_MODELS if self.server.dictation and whisper_installed(self.server.root,size)],
+                                    "whisperInstalling":self.server.dictation.installing if self.server.dictation else None,
+                                    "whisperError":self.server.dictation.error if self.server.dictation else None}).encode())
+
+ def dictate(self, data):
+  service=self.server.dictation
+  if not service: return self.result(404)
+  if self.path=="/dictation/install":
+   service.install(data.get("size"))
+   return self.result(202)
+  session=data.get("session")
+  if not isinstance(session,str) or not re.fullmatch(r"[a-f0-9]{32}",session): return self.result(400)
+  if self.path=="/dictation/prepare":
+   service.prepare(session,data.get("size"),data.get("compute"),data.get("threads"))
+   return self.result(204)
+  if self.path=="/dictation/keepalive":
+   service.keepalive(session)
+   return self.result(204)
+  if self.path=="/dictation/release":
+   service.release(session)
+   return self.result(204)
+  text=service.transcribe(session,{"wav":data.get("wav"),"options":data.get("options")})
+  return self.result(200,json.dumps({"text":text},ensure_ascii=True).encode("ascii"))
+
  def do_POST(self):
   if not self.auth(): return self.result(403)
-  if self.path not in ("/install","/synthesize","/resident"): return self.result(404)
+  if self.path not in ("/install","/synthesize","/resident",*DICTATION_ROUTES,*CALL_VOICE_ROUTES): return self.result(404)
   try:
    n=int(self.headers.get("Content-Length","0"))
-   if self.headers.get("Content-Type")!="application/json" or not 1<=n<=10000: return self.result(400)
+   limit=WHISPER_MAX if self.path=="/dictation/turn" else 10000
+   if self.headers.get("Content-Type")!="application/json" or not 1<=n<=limit: return self.result(400)
    self.connection.settimeout(8)
    data=json.loads(self.rfile.read(n))
    if not isinstance(data,dict): return self.result(400)
+   if self.path in DICTATION_ROUTES: return self.dictate(data)
+   if self.path in CALL_VOICE_ROUTES:
+    if not self.server.managed: return self.result(404)
+    session=data.get("session")
+    if not isinstance(session,str) or not re.fullmatch(r"[a-f0-9]{32}",session): return self.result(400)
+    if self.path=="/call-voice/prepare":
+     self.server.prepare_call_voice(session,data.get("engine"),data.get("compute","cpu"))
+    elif self.path=="/call-voice/release":
+     self.server.free_call_voice(session)
+    else:
+     with self.server.guard:
+      active=self.server.call_voice
+      if active and active[0]==session:
+       self.server.call_voice=(session,active[1],time.monotonic())
+    return self.result(204)
    if self.path=="/resident":
     if not self.server.managed: return self.result(404)
     mode=data.get("compute")

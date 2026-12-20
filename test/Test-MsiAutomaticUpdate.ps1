@@ -81,7 +81,7 @@ try{
     Assert ((RunUpdate $Next $to $hash) -eq 0) 'installed app handed off the verified MSI'
     WaitForReports 1
     Assert ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -eq "$to.0") 'Windows Installer replaced the app and the replacement reopened for self-test'
-    foreach($part in 'Voice\device_voice.py','Voice\device_piper.py','Voice\xtts_runner.py','MalvaStartup.exe',
+    foreach($part in 'Voice\device_voice.py','Voice\device_piper.py','Voice\xtts_runner.py','Voice\device_whisper.py','Voice\dictation_calls.py','MalvaStartup.exe',
                      'Microsoft-WebView2-LICENSE.txt','Microsoft-WebView2-NOTICE.txt'){
         Assert (Test-Path -LiteralPath (Join-Path $prog $part) -PathType Leaf) "updated component $part"
     }

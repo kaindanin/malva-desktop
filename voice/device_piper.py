@@ -11,6 +11,10 @@ voice=PiperVoice.load(model)
 for raw in sys.stdin.buffer:
  try:
   request=json.loads(raw)
+  if request=={"preload":True}:
+   sys.stdout.buffer.write(b"\x00\x00\x00\x01R")
+   sys.stdout.buffer.flush()
+   continue
   out=io.BytesIO()
   with wave.open(out,"wb") as stream:
    voice.synthesize_wav(request["text"],stream,syn_config=SynthesisConfig(

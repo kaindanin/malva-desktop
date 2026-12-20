@@ -253,7 +253,8 @@ internal static class MsiDesktopUpdate
         string bin=Path.GetDirectoryName(Target),voice=Path.Combine(bin,"Voice");
         return FileVersion(Target)==expected && Plain(voice,true) &&
             Plain(Path.Combine(voice,"device_voice.py"),false) && Plain(Path.Combine(voice,"device_piper.py"),false) &&
-            Plain(Path.Combine(voice,"xtts_runner.py"),false) && Plain(Path.Combine(bin,"MalvaStartup.exe"),false) &&
+            Plain(Path.Combine(voice,"xtts_runner.py"),false) &&
+            Plain(Path.Combine(voice,"device_whisper.py"),false) && Plain(Path.Combine(voice,"dictation_calls.py"),false) && Plain(Path.Combine(bin,"MalvaStartup.exe"),false) &&
             Plain(Path.Combine(bin,"Microsoft-WebView2-LICENSE.txt"),false) && Plain(Path.Combine(bin,"Microsoft-WebView2-NOTICE.txt"),false);
     }
 

@@ -48,6 +48,8 @@
                 <File Id="MalvaVoiceService" Source="$(var.VoiceSources)\device_voice.py" />
                 <File Id="MalvaPiperWorker" Source="$(var.VoiceSources)\device_piper.py" />
                 <File Id="MalvaXttsWorker" Source="$(var.VoiceSources)\xtts_runner.py" />
+                <File Id="MalvaWhisperWorker" Source="$(var.VoiceSources)\device_whisper.py" />
+                <File Id="MalvaDictationCalls" Source="$(var.VoiceSources)\dictation_calls.py" />
                 <?if $(var.EmbedPrivateVoiceRuntime) = 1 ?>
                 <File Id="MalvaVoicePython" Name="python-runtime.zip" Source="$(var.VoiceRuntime)" />
                 <?endif?>
