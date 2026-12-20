@@ -1,6 +1,6 @@
 """Opt-in Windows companion. Only the authenticated Malva page may request local speech."""
 import argparse
-from hashlib import sha256
+from hashlib import file_digest,sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -56,14 +56,58 @@ def run(args,timeout):
         stdin=sp.DEVNULL,creationflags=FLAGS,check=True)
 
 
-def engine_root(root,kind,compute):
+def package_slot(root,kind,compute):
  return root/(kind+"-gpu" if compute=="gpu" else kind)
+
+
+def ready_package(folder):
+ return (folder/"ready.json").is_file() and (folder/PYTHON_NAME).is_file()
+
+
+def engine_root(root,kind,compute):
+ # cuda-enabled PyTorch runs on the CPU as well. Prefer the same package and
+ # speaker catalogue in both modes. Physical legacy installs are left untouched.
+ gpu=package_slot(root,kind,"gpu")
+ if kind=="xtts" and compute=="cpu" and ready_package(gpu):
+  return gpu
+ return package_slot(root,kind,compute)
+
+
+def voice_manifest(folder):
+ return json.loads((folder/"ready.json").read_text(encoding="utf-8"))
+
+
+def model_directory(root,folder):
+ if folder==root/"xtts-gpu" and voice_manifest(folder).get("sharedModel") is True:
+  return root/"xtts"/"model"
+ return folder/"model"
 
 
 def installed(root):
  return [(kind,compute) for kind in MODELS for compute in (("cpu","gpu") if kind=="xtts" else ("cpu",))
-         if (engine_root(root,kind,compute)/"ready.json").is_file()
-         and (engine_root(root,kind,compute)/"venv/Scripts/python.exe").is_file()]
+         if ready_package(engine_root(root,kind,compute))]
+
+
+XTTS_LANGUAGES=frozenset(("es","en","fr","de","it","pt","pl","tr","ru","nl","cs","ar","zh-cn","hu","ko","ja","hi"))
+XTTS_FIELDS={
+ "xttsTemperature":(float,.1,1),"xttsTopK":(int,1,100),"xttsTopP":(float,.1,1),
+ "xttsRepeat":(float,1,15),"xttsLength":(float,.1,3),"xttsBeam":(int,1,4),
+}
+
+
+def xtts_options(value):
+ if not isinstance(value,dict) or set(value)-set(XTTS_FIELDS)-{"xttsLanguage","xttsSample","xttsSplit"}:
+  raise ValueError("XTTS options")
+ for key,item in value.items():
+  if key=="xttsLanguage":
+   if not isinstance(item,str) or item not in XTTS_LANGUAGES: raise ValueError("XTTS language")
+  elif key in ("xttsSample","xttsSplit"):
+   if type(item) is not bool: raise ValueError("XTTS boolean")
+  else:
+   dtype,low,high=XTTS_FIELDS[key]
+   if type(item) not in ((float,int) if dtype is float else (int,)) or not low<=item<=high:
+    raise ValueError("XTTS range")
+ return value
 
 
 def download(root,kind,name,expected,size):
@@ -84,9 +128,24 @@ def download(root,kind,name,expected,size):
  partial.replace(dest)
 
 
+def exact_model(model,kind):
+ for name,(expected,size) in MODELS[kind].items():
+  path=model/name
+  if not path.is_file() or path.is_symlink() or path.stat().st_size!=size: return False
+  if expected:
+   with path.open("rb") as stream:
+    if file_digest(stream,"sha256").hexdigest()!=expected: return False
+ return True
+
+
 def install(root,kind,compute='cpu'):
- folder=engine_root(root,kind,compute)
- model=folder/"model"
+ folder=package_slot(root,kind,compute)
+ cpu=package_slot(root,"xtts","cpu")
+ reuse=kind=="xtts" and compute=="gpu" and ready_package(cpu)
+ if reuse and not exact_model(cpu/"model","xtts"):
+  raise ValueError("Existing CPU model does not match the pinned weights")
+ model=cpu/"model" if reuse else folder/"model"
+ folder.mkdir(parents=True,exist_ok=True)
  model.mkdir(parents=True,exist_ok=True)
  python=folder/"venv/Scripts/python.exe"
  if not python.is_file(): run([sys.executable,"-m","venv",str(folder/"venv")],150)
@@ -98,18 +157,22 @@ def install(root,kind,compute='cpu'):
   run([*pip,"--index-url","https://download.pytorch.org/whl/"+("cu128" if compute=="gpu" else "cpu"),"torch==2.8.0","torchaudio==2.8.0"],1200)
   run([*pip,"--index-url","https://pypi.org/simple","docopt==0.6.2"],180)
   run([*pip,"--index-url","https://pypi.org/simple","--only-binary=:all:","coqui-tts==0.29.0","transformers==4.57.6"],900)
- for name,(expected,size) in MODELS[kind].items():
-  download(model,kind,name,expected,size)
+ if not reuse:
+  for name,(expected,size) in MODELS[kind].items():
+   download(model,kind,name,expected,size)
  # Catalogue names come from the matching provider model, never a remote prompt.
  if kind=="piper":
   voices=["Español de España · Mujer","Español de España · Hombre"]
  elif kind=="piper-davefx":
   voices=["DaveFX"]
+ elif reuse:
+  voices=voice_manifest(cpu)["voices"]
  else:
   run([str(python),"-I","-c","import json,sys,torch;from pathlib import Path;p=Path(sys.argv[1]);v=torch.load(p/'speakers_xtts.pth',map_location='cpu',weights_only=True);(p/'voices.json').write_text(json.dumps(sorted(v),ensure_ascii=False),encoding='utf-8')",str(model)],90)
   voices=json.loads((model/"voices.json").read_text(encoding="utf-8"))
  pending=folder/"ready.pending"
- pending.write_text(json.dumps({"voices":voices,"license":{"piper":"CC-BY-3.0","piper-davefx":"CC0","xtts":"CPML-1.0.0"}[kind]}),encoding="utf-8")
+ pending.write_text(json.dumps({"voices":voices,"license":{"piper":"CC-BY-3.0","piper-davefx":"CC0","xtts":"CPML-1.0.0"}[kind],
+                                **({"sharedModel":True} if reuse else {})}),encoding="utf-8")
  pending.replace(folder/"ready.json")
 
 
@@ -159,7 +222,7 @@ class Service(ThreadingHTTPServer):
     self.resident_loading=True
     try:
      folder=engine_root(self.root,"xtts",mode)
-     self.render_xtts(str(folder/"venv/Scripts/python.exe"),folder/"model",mode,{"preload":True})
+     self.render_xtts(str(folder/"venv/Scripts/python.exe"),model_directory(self.root,folder),mode,{"preload":True})
     except MemoryError:
      self.resident_error="gpu_unavailable"
     except (OSError,ValueError,RuntimeError,sp.SubprocessError):
@@ -197,7 +260,7 @@ class Service(ThreadingHTTPServer):
     if not self.call_voice or self.call_voice[0]!=session or session in self.closed_calls: raise RuntimeError("closed")
     folder=engine_root(self.root,kind,compute)
     if kind=="xtts":
-     self.render_xtts(str(folder/PYTHON_NAME),folder/"model",compute,{"preload":True})
+     self.render_xtts(str(folder/PYTHON_NAME),model_directory(self.root,folder),compute,{"preload":True})
     else:
      self.piper_request(kind,folder,{"preload":True})
     if not self.call_voice or self.call_voice[0]!=session or session in self.closed_calls: raise RuntimeError("closed")
@@ -273,6 +336,7 @@ class Service(ThreadingHTTPServer):
    env={**os.environ,"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","CUDA_VISIBLE_DEVICES":"",
         "OMP_NUM_THREADS":"4","MKL_NUM_THREADS":"4"}
    env["MALVA_XTTS_PARENT"]=str(os.getpid())
+   if compute=="cpu": env["CUDA_VISIBLE_DEVICES"]="-1"
    if compute=="gpu":
     env.pop("CUDA_VISIBLE_DEVICES",None)
    self.xtts=sp.Popen([executable,"-I",str(QUALITY),str(model),"--worker",*(["--gpu"] if compute=="gpu" else [])],
@@ -331,8 +395,9 @@ class Service(ThreadingHTTPServer):
   try:
    folder=engine_root(self.root,kind,compute)
    executable=str(folder/"venv/Scripts/python.exe")
-   model=folder/"model"
-   if self.call_voice and (self.call_voice[1]!=kind or self.call_voice[0] in self.closed_calls):
+   model=model_directory(self.root,folder) if kind=="xtts" else folder/"model"
+   if self.call_voice and (self.call_voice[1]!=kind or self.call_voice[0] in self.closed_calls or
+                           (kind=="xtts" and self.resident_mode!=compute)):
     raise RuntimeError('voice leased to a call')
    if kind in PIPER_FILES:
     return self.piper_request(kind,folder,body)
@@ -382,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
   for k,mode in installed(self.server.root):
    state[k]=json.loads((engine_root(self.server.root,k,mode)/"ready.json").read_text(encoding="utf-8"))["voices"]
    compute.setdefault(k,[]).append(mode)
-  return self.result(200,json.dumps({"installed":state,"compute":compute,"job":self.server.job,"error":self.server.error,"busy":self.server.render_lock.locked(),
+  return self.result(200,json.dumps({"installed":state,"compute":compute,"xttsUnified":True,"xttsOptions":True,"job":self.server.job,"error":self.server.error,"busy":self.server.render_lock.locked(),
                                     "resident":self.server.resident_mode,"preparing":self.server.resident_loading,"warmError":self.server.resident_error,
                                     "cuda":bool(shutil.which("nvidia-smi.exe")),"callSession":self.server.managed,"whisperCuda":bool(self.server.dictation and whisper_cuda(self.server.root)),
                                     "whisper": [size for size in WHISPER_MODELS if self.server.dictation and whisper_installed(self.server.root,size)],
@@ -443,8 +508,10 @@ class Handler(BaseHTTPRequestHandler):
     return self.result(202)
    kind=data.get("engine")
    if not isinstance(kind,str) or kind not in MODELS: return self.result(400)
-   compute=data.get('compute','cpu')
-   if compute not in ('cpu','gpu') or (compute=='gpu' and kind!='xtts'): return self.result(400)
+   compute=data.get("compute","auto" if self.path=="/install" and kind=="xtts" else "cpu")
+   if compute=="auto" and self.path=="/install" and kind=="xtts":
+    compute="gpu" if shutil.which("nvidia-smi.exe") else "cpu"
+   if compute not in ("cpu","gpu") or (compute=='gpu' and kind!='xtts'): return self.result(400)
    if self.path=="/install":
     if compute=="gpu" and not shutil.which("nvidia-smi.exe"): return self.result(409)
     if kind=="xtts" and data.get("personalLicense") is not True: return self.result(403)
@@ -460,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
    if kind in PIPER_FILES:
     payload={"text":text,"speaker":1 if kind=="piper" and voice==voices[0] else 0,"speed":speed}
    else:
-    payload={"text":text,"xttsSpeaker":voice,"xttsLanguage":"es","xttsSpeed":speed}
+    payload={"text":text,"xttsSpeaker":voice,"xttsSpeed":speed,**xtts_options(data.get("xtts",{}))}
    audio=self.server.render(kind,compute,payload)
    if not (audio[:4]==b"RIFF" and audio[8:12]==b"WAVE"): return self.result(503)
    return self.result(200,audio,"audio/wav")
