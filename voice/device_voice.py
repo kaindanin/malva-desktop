@@ -19,7 +19,7 @@ from device_whisper import MODELS as WHISPER_MODELS, installed as whisper_instal
 from dictation_calls import DictationCalls
 
 CALL_VOICE_ROUTES=("/call-voice/prepare","/call-voice/release","/call-voice/keepalive")
-DICTATION_ROUTES=("/dictation/install","/dictation/prepare","/dictation/turn","/dictation/release","/dictation/keepalive")
+DICTATION_ROUTES=("/dictation/resident","/dictation/install","/dictation/prepare","/dictation/turn","/dictation/release","/dictation/keepalive")
 PORT=18746
 ORIGIN="https://servidor.taild9ba7a.ts.net:8444"
 PIPER="https://huggingface.co/rhasspy/piper-voices/resolve/c6f97394e50f7b497d4c739188a49a0f1b532767/es/es_ES/sharvard/medium/"
@@ -203,6 +203,10 @@ class Service(ThreadingHTTPServer):
   threading.Thread(target=self.trim,daemon=True).start()
   if managed:
    threading.Thread(target=self.resident_loop,daemon=True).start()
+
+ def server_close(self):
+  if self.dictation: self.dictation.close()
+  super().server_close()
 
  def pin(self,mode):
   with self.guard:
@@ -465,11 +469,22 @@ class Handler(BaseHTTPRequestHandler):
                                     "residentLoaded":bool(self.server.xtts and self.server.xtts.poll() is None and not self.server.resident_loading),"whisperCuda":bool(self.server.dictation and whisper_cuda(self.server.root)),
                                     "whisper": [size for size in WHISPER_MODELS if self.server.dictation and whisper_installed(self.server.root,size)],
                                     "whisperInstalling":self.server.dictation.installing if self.server.dictation else None,
-                                    "whisperError":self.server.dictation.error if self.server.dictation else None}).encode())
+                                    "whisperError":self.server.dictation.error if self.server.dictation else None,
+                                    "persistentWhisper":bool(self.server.dictation),
+                                    **(self.server.dictation.resident_status() if self.server.dictation else {})}).encode())
 
  def dictate(self, data):
   service=self.server.dictation
   if not service: return self.result(404)
+  if self.path=="/dictation/resident":
+   if set(data)=={"compute"} and data["compute"] is None:
+    service.pin(None)
+   elif set(data)=={"compute","size","threads"}:
+    selection=service.selection(data["size"],data["compute"],data["threads"])
+    if not whisper_installed(self.server.root,selection[0]): return self.result(409)
+    service.pin(selection)
+   else: return self.result(400)
+   return self.result(202)
   if self.path=="/dictation/install":
    service.install(data.get("size"))
    return self.result(202)

@@ -90,5 +90,27 @@ class ScopedDictation(unittest.TestCase):
         self.assertEqual(self.call("/dictation/prepare", payload)[0],503)
 
 
+    def test_pinned_idle_uses_same_actual_cpu_worker_without_microphone(self):
+        config = {"size": "small", "compute": "cpu", "threads": 4}
+        self.assertEqual(self.call("/dictation/resident", config)[0], 202)
+        deadline = time.monotonic() + 46
+        while not json.loads(self.call("/status")[1])["whisperResidentLoaded"]:
+            self.assertLess(time.monotonic(), deadline, "resident model did not load")
+            time.sleep(.15)
+        worker = self.service.dictation.slot.engine.process
+        self.assertIsNone(self.service.dictation.active)
+        self.assertEqual(self.call("/dictation/prepare", {**config, "session": self.session})[0], 204)
+        self.assertIs(self.service.dictation.active[1].process, worker)
+        clip = {"session": self.session, "wav": base64.b64encode(WAV.read_bytes()).decode(),
+                "options": {"whisperLanguage": "es"}}
+        status, body = self.call("/dictation/turn", clip)
+        self.assertEqual(status, 200)
+        self.assertGreater(len(json.loads(body)["text"]), 10)
+        self.assertEqual(self.call("/dictation/release", {"session": self.session})[0], 204)
+        self.assertIsNone(worker.poll())
+        self.assertEqual(self.call("/dictation/resident", {"compute": None})[0], 202)
+        self.assertIsNotNone(worker.poll())
+
+
 if __name__ == "__main__":
     unittest.main()
