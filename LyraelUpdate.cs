@@ -138,6 +138,13 @@ internal static class LyraelUpdate
     { return Process.Start(new ProcessStartInfo(path,flags){UseShellExecute=false,CreateNoWindow=true}); }
 
     const string ClickKind="malva-msi-update-click";
+    internal const string LocalUpdateOrigin="http://127.0.0.1:8001";
+    internal static bool SupportsOrigin(Uri source)
+    {
+        if(source==null || !source.IsAbsoluteUri || source.UserInfo!="")return false;
+        string origin=source.GetLeftPart(UriPartial.Authority);
+        return origin==LocalUpdateOrigin || origin==ManagedVoiceBridge.Origin;
+    }
 
     internal static string ClickScript(string token,string origin)
     {
@@ -145,14 +152,36 @@ internal static class LyraelUpdate
         return @"(() => {
   if(window!==window.top||location.origin!=="+encode.Serialize(origin)+@"||typeof chrome?.webview?.postMessage!=='function')return;
   const post=chrome.webview.postMessage.bind(chrome.webview);
+  const known=v=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
+  const deliver=version=>post({kind:'"+ClickKind+@"',token:"+encode.Serialize(token)+@",version});
+  const local=location.origin==="+encode.Serialize(LocalUpdateOrigin)+@";
+  let resolving=false;
   window.addEventListener('click',ev=>{
     if(!ev.isTrusted||ev.defaultPrevented||ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||
        !/^\/gui(?:\/|$)/.test(location.pathname)||!(ev.target instanceof Element))return;
-    const button=ev.target.closest('button[data-malva-update-version]');
-    const version=button?.getAttribute('data-malva-update-version');
-    if(!version||button.disabled||!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version))return;
+    const marked=ev.target.closest('button[data-malva-update-version]');
+    const version=marked?.getAttribute('data-malva-update-version');
+    if(marked&&!marked.disabled&&known(version)){
+      ev.preventDefault();ev.stopImmediatePropagation();deliver(version);return;
+    }
+    // Older versions of the same web UI omit the version marker on localhost.
+    // Use this one sidebar control only. Native code still independently verifies
+    // the exact selected version, its official GitHub asset, checksum and MSI.
+    const button=local&&ev.target.closest('button.malva-nav-button');
+    const label=button&&button.getAttribute('aria-label');
+    if(!button||button.disabled||marked||
+       (label!=='Hay una actualización disponible'&&label!=='Update available'))return;
     ev.preventDefault();ev.stopImmediatePropagation();
-    post({kind:'"+ClickKind+@"',token:"+encode.Serialize(token)+@",version});
+    if(resolving)return;
+    const source=location.href;
+    resolving=true;button.disabled=true;
+    fetch('/v1/lyrael/desktop-release',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6000)})
+      .then(async response=>{
+        const body=response.ok&&await response.json();
+        if(!known(body?.version)||location.href!==source||!button.isConnected)throw Error();
+        deliver(body.version);
+      }).catch(()=>{button.title='No se pudo comprobar la actualización. Vuelve a pulsar para reintentar.';})
+      .finally(()=>{resolving=false;button.disabled=false;});
   },true);
 })();";
     }

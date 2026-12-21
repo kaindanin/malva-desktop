@@ -197,7 +197,7 @@ internal sealed class LyraelChatWindow : Form
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreHostObjectsAllowed=false;
             core.Settings.IsWebMessageEnabled=true;
-            if(desktop!=null && ManagedVoiceBridge.Supports(server)){
+            if(desktop!=null && LyraelUpdate.SupportsOrigin(server)){
                 try{await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     LyraelUpdate.ClickScript(localClickToken,server.GetLeftPart(UriPartial.Authority)));}
                 catch(Exception){/* The existing settings update remains available. */}
@@ -410,7 +410,7 @@ internal sealed class LyraelChatWindow : Form
 
     bool IsUpdatePage(Uri source)
     {
-        return SameOrigin(source) && ManagedVoiceBridge.Supports(source) &&
+        return SameOrigin(source) && LyraelUpdate.SupportsOrigin(source) &&
             (source.AbsolutePath=="/gui" || source.AbsolutePath.StartsWith("/gui/",StringComparison.Ordinal));
     }
 

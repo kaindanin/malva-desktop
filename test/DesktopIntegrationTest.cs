@@ -494,6 +494,13 @@ setInterval(async()=>{
         if(!WindowPlacement.SelfTest())throw new Exception("monitor/unit");
         const string updateToken="0123456789abcdef0123456789abcdef";
         const string click="{\"kind\":\"malva-msi-update-click\",\"token\":\""+updateToken+"\",\"version\":\"0.1.20\"}";
+        if(!LyraelUpdate.SupportsOrigin(new Uri("http://127.0.0.1:8001/gui/")) ||
+           !LyraelUpdate.SupportsOrigin(new Uri(ManagedVoiceBridge.Origin+"/gui/")) ||
+           LyraelUpdate.SupportsOrigin(new Uri("http://127.0.0.1:8002/gui/")) ||
+           LyraelUpdate.SupportsOrigin(new Uri("https://127.0.0.1:8001/gui/")) ||
+           LyraelUpdate.SupportsOrigin(new Uri("http://localhost:8001/gui/")) ||
+           LyraelUpdate.SupportsOrigin(new Uri("http://example.test:8001/gui/")))
+            throw new Exception("Unexpected native update origins.");
         if(LyraelUpdate.ReadClick(click,updateToken)!="0.1.20" || LyraelUpdate.ReadClick(click,Guid.NewGuid().ToString("N"))!=null
             || LyraelUpdate.ReadClick(click.Replace("0.1.20","0.1.20-preview"),updateToken)!=null
             || LyraelUpdate.ReadClick(click.Insert(click.Length-1,",\"url\":\"https://example.invalid\""),updateToken)!=null
